@@ -55,8 +55,6 @@ async function refresh() {
     state.integrations = integ;
     renderSystemBar();
     if (state.view === 'dashboard') renderDashboard();
-    if (state.view === 'settings') renderSettings();
-    if (state.view === 'docs') renderDocs();
     if (state.view === 'detail' && state.selectedId) {
       const s = state.servers.find((x) => x.id === state.selectedId);
       if (s) updateDetailHeader(s);
@@ -407,23 +405,23 @@ function renderSettings() {
   const pg = state.integrations.postgres || {};
   const cf = state.integrations.cloudflare || {};
   $('#view-settings').innerHTML = `
-    <form id="form-integrations" class="detail-section" autocomplete="off">
+    <div id="integrations-panel" class="detail-section">
       <h2>Integration Settings (One-Time Setup)</h2>
       <p class="meta">Credentials are encrypted at rest in <code>/data/secrets.enc</code> and masked once saved.</p>
 
       <h3>PostgreSQL Admin Connection</h3>
       <div class="form-grid">
         <label>Postgres Add-on Hostname
-          <input name="pgHost" autocomplete="off" value="${esc(pg.host || '')}" placeholder="db21ed7f-postgres-latest" />
+          <input id="pg-db-host" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" value="${esc(pg.host || '')}" placeholder="db21ed7f-postgres-latest" />
         </label>
         <label>Port
-          <input name="pgPort" type="number" autocomplete="off" value="${pg.port || 5432}" />
+          <input id="pg-db-port" type="number" autocomplete="off" value="${pg.port || 5432}" />
         </label>
-        <label>Admin Username
-          <input name="pgUser" autocomplete="off" value="${esc(pg.adminUser || 'postgres')}" />
+        <label>Admin Role
+          <input id="pg-db-role" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" value="${esc(pg.adminUser || 'postgres')}" />
         </label>
-        <label>Admin Password (POSTGRES_PASSWORD)
-          <input name="pgPass" type="text" class="secret-input" autocomplete="off" spellcheck="false" value="${esc(pg.adminPassword || '')}" placeholder="homeassistant" />
+        <label>Admin Secret (POSTGRES_PASSWORD)
+          <input id="pg-db-key" type="text" class="secret-input" autocomplete="one-time-code" spellcheck="false" data-lpignore="true" data-1p-ignore="true" value="${esc(pg.adminPassword || '')}" placeholder="homeassistant" />
         </label>
       </div>
 
@@ -431,23 +429,23 @@ function renderSettings() {
       <p class="meta">Create a scoped Cloudflare API Token with <strong>Account → Cloudflare Tunnel: Edit</strong> and <strong>Zone → DNS: Edit</strong>.</p>
       <div class="form-grid">
         <label>Cloudflare Account ID
-          <input name="cfAccountId" autocomplete="off" value="${esc(cf.accountId || '')}" placeholder="32-char account ID" />
+          <input id="cf-acct" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" value="${esc(cf.accountId || '')}" placeholder="32-char account ID" />
         </label>
         <label>Cloudflare Tunnel ID
-          <input name="cfTunnelId" autocomplete="off" value="${esc(cf.tunnelId || '')}" placeholder="UUID of your HAOS tunnel" />
+          <input id="cf-tunn" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" value="${esc(cf.tunnelId || '')}" placeholder="UUID of your HAOS tunnel" />
         </label>
         <label>Cloudflare Zone ID (optional, auto-creates DNS CNAMEs)
-          <input name="cfZoneId" autocomplete="off" value="${esc(cf.zoneId || '')}" placeholder="32-char zone ID for your domain" />
+          <input id="cf-zone" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" value="${esc(cf.zoneId || '')}" placeholder="32-char zone ID for your domain" />
         </label>
         <label>Cloudflare API Token
-          <input name="cfApiToken" type="text" class="secret-input" autocomplete="off" spellcheck="false" value="${esc(cf.apiToken || '')}" placeholder="Scoped API token" />
+          <input id="cf-key" type="text" class="secret-input" autocomplete="one-time-code" spellcheck="false" data-lpignore="true" data-1p-ignore="true" value="${esc(cf.apiToken || '')}" placeholder="Scoped API token" />
         </label>
       </div>
 
       <div class="actions" style="margin-top:14px">
-        <button class="btn primary" type="submit">Save Integration Settings</button>
+        <button class="btn primary" id="btn-save-integrations" type="button">Save Integration Settings</button>
       </div>
-    </form>
+    </div>
 
     <div class="detail-section docs">
       <h3>Fallback: Cloudflared <code>additional_hosts</code> YAML</h3>
@@ -457,29 +455,28 @@ function renderSettings() {
     </div>
   `;
 
-  $('#form-integrations').onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
+  $('#btn-save-integrations').onclick = async () => {
     try {
       await api('/integrations', {
         method: 'PUT',
         body: JSON.stringify({
           postgres: {
-            host: fd.get('pgHost'),
-            port: Number(fd.get('pgPort') || 5432),
-            adminUser: fd.get('pgUser'),
-            adminPassword: fd.get('pgPass'),
+            host: $('#pg-db-host').value,
+            port: Number($('#pg-db-port').value || 5432),
+            adminUser: $('#pg-db-role').value,
+            adminPassword: $('#pg-db-key').value,
           },
           cloudflare: {
-            accountId: fd.get('cfAccountId'),
-            tunnelId: fd.get('cfTunnelId'),
-            zoneId: fd.get('cfZoneId'),
-            apiToken: fd.get('cfApiToken'),
+            accountId: $('#cf-acct').value,
+            tunnelId: $('#cf-tunn').value,
+            zoneId: $('#cf-zone').value,
+            apiToken: $('#cf-key').value,
           },
         }),
       });
       toast('Integration settings saved.');
       await refresh();
+      renderSettings();
     } catch (err) {
       toast(err.message, true);
     }
@@ -490,36 +487,37 @@ function renderDocs() {
   const host = esc(state.system.hostname || 'local-test-server');
   $('#view-docs').innerHTML = `
     <div class="detail-section">
-      <h2>Setup Guide — PostgreSQL &amp; Cloudflared on HAOS</h2>
+      <h2>Test Server Guide</h2>
       <p class="meta">Detected Test Server internal hostname: <strong>${host}</strong></p>
 
-      <h3>1. PostgreSQL on HAOS (Fresh &amp; Existing Installs)</h3>
-      <p><strong>Option A — Fresh Install:</strong> Install a HAOS PostgreSQL add-on (e.g. TimescaleDB/PostgreSQL), add per-app databases &amp; logins in its Configuration, start it, and copy its Hostname from the Info tab:</p>
-      <pre>postgres://ampion:CHANGE_ME@&lt;postgres-addon-hostname&gt;:5432/ampion_dev</pre>
-      <p><strong>Option B — Existing Install:</strong> Do <em>not</em> reinstall. Append a new database/user in your existing Postgres add-on config, or run in <code>psql</code> (zero restart):</p>
-      <pre>CREATE ROLE ampion WITH LOGIN PASSWORD 'CHANGE_TO_STRONG_PASSWORD';
-CREATE DATABASE ampion_dev OWNER ampion;</pre>
-      <p class="meta">Safety: Never point a test server at the <code>homeassistant</code> database. Mark <code>DATABASE_URL</code> as <strong>Secret</strong> in Test Server.</p>
+      <h3>1. One-Time Setup (Settings Tab)</h3>
+      <ol>
+        <li>Open <strong>Settings (Postgres &amp; Cloudflare)</strong>.</li>
+        <li>Enter your PostgreSQL add-on <strong>Hostname</strong> (from its Info tab) and <code>POSTGRES_PASSWORD</code>.</li>
+        <li>Optionally enter your Cloudflare <strong>Account ID</strong>, <strong>Tunnel ID</strong>, <strong>Zone ID</strong>, and scoped <strong>API Token</strong> (<code>Cloudflare Tunnel: Edit</code> + <code>DNS: Edit</code>).</li>
+        <li>Click <strong>Save Integration Settings</strong> (encrypted at rest in <code>/data/secrets.enc</code>).</li>
+      </ol>
+      <p class="meta">Version tip: Prefer a pinned PostgreSQL major version (e.g. v15) or turn Auto-update off on <code>Postgres latest</code>. Reserved DBs (<code>homeassistant</code>, <code>postgres</code>) are protected.</p>
 
-      <h3>2. Cloudflared HTTPS Tunnels (Fresh &amp; Existing Installs)</h3>
-      <p>Each hosted app is reachable internally from Cloudflared at <code>http://${host}:&lt;port&gt;</code>:</p>
-      <pre>Server #1 (port 3001) -&gt; http://${host}:3001
-Server #2 (port 3002) -&gt; http://${host}:3002
-Server #3 (port 3003) -&gt; http://${host}:3003</pre>
-      <p><strong>Option A — Fresh Install:</strong> Add repository <code>https://github.com/brenner-tobias/addon-cloudflared</code>, create a tunnel in Cloudflare Zero Trust, paste <code>tunnel_token</code>, and map Public Hostnames to <code>http://${host}:3001</code>, etc.</p>
-      <p><strong>Option B — Existing Install:</strong> Reuse your existing HAOS Cloudflared tunnel. For remote-managed tunnels, add Public Hostnames in Cloudflare Zero Trust (live immediately). For local config, append to <code>additional_hosts</code>:</p>
-      <pre>additional_hosts:
-  - hostname: app-test.yourdomain.site
-    service: http://${host}:3001
-  - hostname: app2-test.yourdomain.site
-    service: http://${host}:3002</pre>
-      <p class="meta">Never expose port <code>8099</code> (this Control Plane) through Cloudflared.</p>
+      <h3>2. Adding &amp; Deploying a Server</h3>
+      <ol>
+        <li>Click <strong>+ New Server</strong> and enter your repo, commands, optional <strong>Auto-Provision Postgres DB</strong> name (e.g. <code>app_1_dev</code>), and optional <strong>Domains / Subdomains</strong>.</li>
+        <li>Open <strong>Manage &amp; Logs</strong> → click <strong>Pull &amp; Rebuild</strong> → wait for <code>Build finished.</code> → click <strong>Start</strong>.</li>
+      </ol>
 
-      <h3>3. Running Multiple Servers Simultaneously</h3>
+      <h3>3. Private Git Repositories</h3>
+      <ul>
+        <li><strong>GitHub (Fine-Grained PAT):</strong> Scope to the target repo with <strong>Contents: Read-only</strong> and paste <code>github_pat_...</code> into <strong>Private Git Token / SSH Key</strong>.</li>
+        <li><strong>GitLab / Bitbucket / Gitea (HTTPS):</strong> Paste <code>oauth2:&lt;token&gt;</code> or <code>&lt;user&gt;:&lt;app_password&gt;</code>.</li>
+        <li><strong>SSH Deploy Key:</strong> Use <code>git@github.com:&lt;owner&gt;/&lt;repo&gt;.git</code> and paste the full private key (<code>-----BEGIN OPENSSH PRIVATE KEY-----</code>). Never written to <code>.git/config</code>.</li>
+      </ul>
+
+      <h3>4. Internal Service URLs &amp; Multi-Server Example</h3>
+      <p>Cloudflared reaches each server at <code>http://${host}:&lt;port&gt;</code> (auto-synced when Cloudflare API is configured, or copyable as <code>additional_hosts:</code> YAML in <strong>Settings</strong>). Never expose port <code>8099</code>.</p>
       <table>
         <thead><tr><th>Server</th><th>Runtime</th><th>Port</th><th>PostgreSQL DB</th><th>Cloudflared Service URL</th></tr></thead>
         <tbody>
-          <tr><td>Ampion Pilot</td><td>Node.js 22</td><td>3001 (+ TCP 7001)</td><td>ampion_dev</td><td><code>http://${host}:3001</code></td></tr>
+          <tr><td>app_1 Pilot</td><td>Node.js 22</td><td>3001 (+ TCP 7001)</td><td>app_1_dev</td><td><code>http://${host}:3001</code></td></tr>
           <tr><td>Billing Sandbox</td><td>Python 3.12</td><td>3002</td><td>billing_dev</td><td><code>http://${host}:3002</code></td></tr>
           <tr><td>Marketing Preview</td><td>Static SPA</td><td>3003</td><td><em>(none)</em></td><td><code>http://${host}:3003</code></td></tr>
         </tbody>
