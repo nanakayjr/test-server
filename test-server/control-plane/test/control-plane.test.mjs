@@ -1,0 +1,319 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { bootstrap } from '../src/index.mjs';
+
+async function waitForStatus(baseUrl, id, expected, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const res = await fetch(`${baseUrl}/api/servers/${id}`);
+    const data = await res.json();
+    if (data.runtimeState?.status === expected) return data;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  const finalRes = await fetch(`${baseUrl}/api/servers/${id}`);
+  const finalData = await finalRes.json();
+  throw new Error(`Timed out waiting for ${id} to be ${expected} (got ${finalData.runtimeState?.status})`);
+}
+
+async function listen(server) {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return `http://127.0.0.1:${port}`;
+}
+
+test('multi-server concurrency, port conflict 409, secret hygiene, and reboot recovery', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-server-it-'));
+  const env = {
+    DATA_DIR: dataDir,
+    INGRESS_ONLY: '0',
+    HEALTH_INTERVAL_MS: '300',
+    HEALTH_TIMEOUT_MS: '1000',
+    ADDON_HOSTNAME: 'local-test-server',
+  };
+
+  const app = bootstrap(env);
+  const baseUrl = await listen(app.server);
+
+  try {
+    // 1. Create Node, Python, and Static SPA servers
+    const secretVal = 'super-secret-db-pass-9988';
+    const nodeRes = await fetch(`${baseUrl}/api/servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: 'node-app',
+        name: 'Node App',
+        runtime: 'node',
+        source: { type: 'archive' },
+        port: 13001,
+        extraTcpPorts: [17001],
+        healthPath: '/healthz',
+        autoStart: true,
+        memoryLimitMb: 256,
+        startCmd: 'node server.mjs',
+        env: { PUBLIC_VAR: 'hello', DATABASE_URL: secretVal },
+        secretKeys: ['DATABASE_URL'],
+      }),
+    });
+    assert.equal(nodeRes.status, 201);
+    const nodeCreated = await nodeRes.json();
+    assert.equal(nodeCreated.env.DATABASE_URL, '********');
+    assert.equal(nodeCreated.env.PUBLIC_VAR, 'hello');
+
+    // Verify plaintext secret is NOT in servers.json or secrets.enc
+    const serversJsonRaw = fs.readFileSync(path.join(dataDir, 'servers.json'), 'utf8');
+    const secretsEncRaw = fs.readFileSync(path.join(dataDir, 'secrets.enc'), 'utf8');
+    assert.equal(serversJsonRaw.includes(secretVal), false);
+    assert.equal(secretsEncRaw.includes(secretVal), false);
+
+    // 2. Port conflict rejection (409)
+    const conflictRes = await fetch(`${baseUrl}/api/servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: 'conflict-app',
+        name: 'Conflict App',
+        runtime: 'node',
+        port: 13001,
+        startCmd: 'node server.mjs',
+      }),
+    });
+    assert.equal(conflictRes.status, 409);
+
+    // Create Python server
+    const pyRes = await fetch(`${baseUrl}/api/servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: 'py-app',
+        name: 'Python App',
+        runtime: 'python',
+        source: { type: 'archive' },
+        port: 13002,
+        healthPath: '/healthz',
+        autoStart: false,
+        startCmd: 'python server.py',
+      }),
+    });
+    assert.equal(pyRes.status, 201);
+
+    // Create Static SPA server (uses built-in static-server.mjs)
+    const staticRes = await fetch(`${baseUrl}/api/servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: 'static-app',
+        name: 'Static App',
+        runtime: 'static',
+        source: { type: 'archive' },
+        port: 13003,
+        healthPath: '/healthz',
+        autoStart: true,
+      }),
+    });
+    assert.equal(staticRes.status, 201);
+
+    // Seed tiny runnable scripts into each workspace
+    const nodeRepo = path.join(dataDir, 'apps', 'node-app', 'repo');
+    fs.mkdirSync(nodeRepo, { recursive: true });
+    fs.writeFileSync(
+      path.join(nodeRepo, 'server.mjs'),
+      `import http from 'node:http';
+       console.log('Booting with secret=' + process.env.DATABASE_URL);
+       const s = http.createServer((req, res) => { res.writeHead(200); res.end('node-ok'); });
+       s.listen(Number(process.env.PORT), '127.0.0.1');
+       process.on('SIGTERM', () => s.close(() => process.exit(0)));`,
+    );
+
+    const pyRepo = path.join(dataDir, 'apps', 'py-app', 'repo');
+    fs.mkdirSync(pyRepo, { recursive: true });
+    fs.writeFileSync(
+      path.join(pyRepo, 'server.py'),
+      `import os, http.server, socketserver
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b'py-ok')
+    def log_message(self, *args): pass
+socketserver.TCPServer.allow_reuse_address = True
+with socketserver.TCPServer(('127.0.0.1', int(os.environ['PORT'])), H) as srv:
+    srv.serve_forever()`,
+    );
+
+    const staticRepo = path.join(dataDir, 'apps', 'static-app', 'repo');
+    fs.mkdirSync(staticRepo, { recursive: true });
+    fs.writeFileSync(path.join(staticRepo, 'index.html'), '<h1>Static OK</h1>');
+
+    // Start all 3 concurrently
+    await Promise.all([
+      fetch(`${baseUrl}/api/servers/node-app/start`, { method: 'POST' }),
+      fetch(`${baseUrl}/api/servers/py-app/start`, { method: 'POST' }),
+      fetch(`${baseUrl}/api/servers/static-app/start`, { method: 'POST' }),
+    ]);
+
+    await Promise.all([
+      waitForStatus(baseUrl, 'node-app', 'RUNNING'),
+      waitForStatus(baseUrl, 'py-app', 'RUNNING'),
+      waitForStatus(baseUrl, 'static-app', 'RUNNING'),
+    ]);
+
+    // Verify all 3 respond concurrently
+    const [r1, r2, r3] = await Promise.all([
+      fetch('http://127.0.0.1:13001/healthz').then((r) => r.text()),
+      fetch('http://127.0.0.1:13002/healthz').then((r) => r.text()),
+      fetch('http://127.0.0.1:13003/').then((r) => r.text()),
+    ]);
+    assert.equal(r1, 'node-ok');
+    assert.equal(r2, 'py-ok');
+    assert.equal(r3, '<h1>Static OK</h1>');
+
+    // Verify secret was scrubbed from node-app logs
+    const logsRes = await fetch(`${baseUrl}/api/servers/node-app/logs`);
+    const logsData = await logsRes.json();
+    const combined = logsData.lines.map((l) => l.text).join('\n');
+    assert.equal(combined.includes(secretVal), false);
+    assert.equal(combined.includes('[REDACTED]'), true);
+
+    // Stop py-app and verify node-app & static-app remain RUNNING
+    await fetch(`${baseUrl}/api/servers/py-app/stop`, { method: 'POST' });
+    await waitForStatus(baseUrl, 'py-app', 'STOPPED');
+    const [nCheck, sCheck] = await Promise.all([
+      fetch('http://127.0.0.1:13001/healthz'),
+      fetch('http://127.0.0.1:13003/healthz'),
+    ]);
+    assert.equal(nCheck.status, 200);
+    assert.equal(sCheck.status, 200);
+  } finally {
+    await app.supervisor.stopAll();
+    app.server.closeAllConnections?.();
+    await new Promise((r) => app.server.close(r));
+  }
+
+  // 3. Reboot recovery: new control plane instance auto-starts autoStart=true servers only
+  const app2 = bootstrap(env);
+  const baseUrl2 = await listen(app2.server);
+  try {
+    await app2.supervisor.startAllAutoStart();
+    await Promise.all([
+      waitForStatus(baseUrl2, 'node-app', 'RUNNING'),
+      waitForStatus(baseUrl2, 'static-app', 'RUNNING'),
+    ]);
+    const pyState = await fetch(`${baseUrl2}/api/servers/py-app`).then((r) => r.json());
+    assert.equal(pyState.runtimeState.status, 'STOPPED');
+  } finally {
+    await app2.supervisor.stopAll();
+    app2.server.closeAllConnections?.();
+    await new Promise((r) => app2.server.close(r));
+    try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+  }
+});
+
+test('ingress-only mode rejects non-ingress IP with 403', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-server-ingress-'));
+  const app = bootstrap({ DATA_DIR: dataDir, INGRESS_ONLY: '1' });
+  const baseUrl = await listen(app.server);
+  try {
+    const res = await fetch(`${baseUrl}/api/system`);
+    assert.equal(res.status, 403);
+  } finally {
+    await app.supervisor.stopAll();
+    app.server.closeAllConnections?.();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('security hardening: partial PUT preserves secrets, SSRF/git/URL/tar-slip blocked, headers set', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-server-sec-'));
+  const app = bootstrap({ DATA_DIR: dataDir, INGRESS_ONLY: '0', PORT: '8099' });
+  const baseUrl = await listen(app.server);
+  try {
+    // 1. Security headers + malformed URL returns 400
+    const badUrlRes = await fetch(`${baseUrl}/api/servers/%E0%A4%A`);
+    assert.equal(badUrlRes.status, 400);
+    assert.equal(badUrlRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(badUrlRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.ok(badUrlRes.headers.get('content-security-policy')?.includes("script-src 'self'"));
+
+    // 2. Reject SSRF apiProxyTarget (HA Supervisor and control plane)
+    for (const target of ['http://supervisor/core', 'http://172.30.32.2:80', 'http://127.0.0.1:8099']) {
+      const r = await fetch(`${baseUrl}/api/servers`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'ssrf-test', runtime: 'static', apiProxyTarget: target }),
+      });
+      assert.equal(r.status, 400, `Expected 400 for apiProxyTarget=${target}`);
+    }
+
+    // 3. Reject Git protocol/argument injection
+    for (const badSource of [
+      { type: 'git', repoUrl: 'file:///etc/passwd', branch: 'main' },
+      { type: 'git', repoUrl: '--upload-pack=id', branch: 'main' },
+      { type: 'git', repoUrl: 'https://github.com/org/repo.git', branch: '-evil' },
+    ]) {
+      const r = await fetch(`${baseUrl}/api/servers`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'git-bad', runtime: 'node', source: badSource, startCmd: 'node a.js' }),
+      });
+      assert.equal(r.status, 400);
+    }
+
+    // 4. Partial PUT preserves existing encrypted secrets
+    const createRes = await fetch(`${baseUrl}/api/servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: 'sec-app',
+        name: 'Original Name',
+        runtime: 'node',
+        startCmd: 'node a.js',
+        env: { API_KEY: 'top-secret-value-123' },
+        secretKeys: ['API_KEY'],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+
+    const putRes = await fetch(`${baseUrl}/api/servers/sec-app`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Renamed App' }),
+    });
+    assert.equal(putRes.status, 200);
+    const updated = await putRes.json();
+    assert.equal(updated.name, 'Renamed App');
+    assert.equal(updated.env.API_KEY, '********');
+    assert.equal(app.secrets.getServerSecrets('sec-app').API_KEY, 'top-secret-value-123');
+
+    // 5. Reject path-traversal archive upload (tar-slip)
+    // Build a minimal POSIX tar header with entry "../escape.txt"
+    const tarBuf = Buffer.alloc(1536, 0);
+    tarBuf.write('../escape.txt', 0, 'utf8');
+    tarBuf.write('0000644\0', 100, 'utf8');
+    tarBuf.write('0000000\0', 108, 'utf8');
+    tarBuf.write('0000000\0', 116, 'utf8');
+    tarBuf.write('00000000005\0', 124, 'utf8');
+    tarBuf.write('00000000000\0', 136, 'utf8');
+    tarBuf.write('        ', 148, 'utf8');
+    tarBuf.write('0', 156, 'utf8');
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += tarBuf[i];
+    tarBuf.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 'utf8');
+    tarBuf.write('hello', 512, 'utf8');
+
+    const uploadRes = await fetch(`${baseUrl}/api/servers/sec-app/upload?filename=evil.tar.gz`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: tarBuf,
+    });
+    assert.equal(uploadRes.status, 400);
+    assert.equal(fs.existsSync(path.join(dataDir, 'apps', 'sec-app', 'escape.txt')), false);
+  } finally {
+    await app.supervisor.stopAll();
+    app.server.closeAllConnections?.();
+    await new Promise((r) => app.server.close(r));
+    try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+  }
+});

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Test Server — HAOS Multi-App Control Plane</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>Test Server</h1>
+      <span class="tag" id="sys-hostname">...</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="dashboard" type="button">Servers</button>
+      <button class="tab" data-view="docs" type="button">Docs (Postgres &amp; Cloudflared)</button>
+    </nav>
+    <button class="btn primary" id="btn-new-server" type="button">+ New Server</button>
+  </header>
+
+  <section class="sysbar" id="sysbar" aria-label="Host telemetry">
+    <div><strong>Running:</strong> <span id="sys-running">0 / 0</span></div>
+    <div><strong>RAM:</strong> <span id="sys-ram">-</span></div>
+    <div><strong>CPU Load (1m):</strong> <span id="sys-cpu">-</span></div>
+  </section>
+
+  <main id="app" class="container">
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Dashboard View -->
+    <section id="view-dashboard">
+      <div id="server-list" class="grid"></div>
+    </section>
+
+    <!-- Server Detail View -->
+    <section id="view-detail" class="hidden"></section>
+
+    <!-- Docs View -->
+    <section id="view-docs" class="hidden docs"></section>
+  </main>
+
+  <!-- Create Server Modal -->
+  <dialog id="modal-new" class="modal">
+    <form id="form-new-server" method="dialog">
+      <div class="modal-head">
+        <h2>New Test Server</h2>
+        <button type="button" class="btn ghost" id="btn-close-modal">Close</button>
+      </div>
+      <div class="form-grid">
+        <label>Server ID (slug)
+          <input name="id" required pattern="[a-z0-9][a-z0-9-]{0,47}" placeholder="ampion-dev" />
+        </label>
+        <label>Display Name
+          <input name="name" required placeholder="Ampion Pilot Server" />
+        </label>
+        <label>Runtime
+          <select name="runtime">
+            <option value="node">Node.js 22</option>
+            <option value="python">Python 3.12</option>
+            <option value="binary">Go / Binary</option>
+            <option value="static">Static SPA</option>
+          </select>
+        </label>
+        <label>Source Type
+          <select name="sourceType">
+            <option value="git">Git Repository</option>
+            <option value="archive">Archive Upload (.zip / .tar.gz)</option>
+            <option value="share">HA Share (/share/test-server/&lt;id&gt;)</option>
+          </select>
+        </label>
+        <label class="full">Git Repo URL (for Git source)
+          <input name="repoUrl" placeholder="https://github.com/user/repo.git" />
+        </label>
+        <label>Branch
+          <input name="branch" value="main" />
+        </label>
+        <label>HTTP Port (blank = auto 3001-3099)
+          <input name="port" type="number" min="1024" max="65535" placeholder="auto" />
+        </label>
+        <label>Working Dir
+          <input name="workingDir" value="." />
+        </label>
+        <label>Health Path
+          <input name="healthPath" value="/healthz" />
+        </label>
+        <label class="full">Install Command
+          <input name="installCmd" placeholder="npm ci" />
+        </label>
+        <label class="full">Build Command
+          <input name="buildCmd" placeholder="npm run build" />
+        </label>
+        <label class="full">Start Command (leave blank for built-in Static SPA server)
+          <input name="startCmd" placeholder="node dist/server.js" />
+        </label>
+        <label>Memory Limit (MB, optional)
+          <input name="memoryLimitMb" type="number" min="64" max="8192" placeholder="512" />
+        </label>
+        <label class="check">
+          <input name="autoStart" type="checkbox" checked /> Auto-start on HAOS boot
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button type="submit" class="btn primary">Create Server</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,199 @@
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { HttpError, resolveSafeSubdir, serverWorkspace } from './config.mjs';
+
+function resolveAppUserIds(appUser) {
+  if (!appUser || process.platform !== 'linux' || !process.getuid || process.getuid() !== 0) {
+    return null;
+  }
+  try {
+    const uid = Number(execFileSync('id', ['-u', appUser], { encoding: 'utf8' }).trim());
+    const gid = Number(execFileSync('id', ['-g', appUser], { encoding: 'utf8' }).trim());
+    if (Number.isInteger(uid) && Number.isInteger(gid)) return { uid, gid };
+  } catch {}
+  return null;
+}
+
+function chownIfRoot(ids, targetPath) {
+  if (!ids) return;
+  try {
+    execFileSync('chown', ['-R', `${ids.uid}:${ids.gid}`, targetPath]);
+  } catch {}
+}
+
+function runExec(cmd, args, { cwd, env, log, shell = false, ids = null }) {
+  return new Promise((resolve, reject) => {
+    const opts = { cwd, env, shell, stdio: ['ignore', 'pipe', 'pipe'] };
+    if (ids) {
+      opts.uid = ids.uid;
+      opts.gid = ids.gid;
+    }
+    const child = spawn(cmd, args, opts);
+    child.stdout.on('data', (d) => log('build', d.toString()));
+    child.stderr.on('data', (d) => log('build', d.toString()));
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Command failed with exit code ${code}`));
+    });
+  });
+}
+
+function gitAuthEnv(baseEnv, repoUrl, deployToken) {
+  const env = { ...baseEnv, GIT_TERMINAL_PROMPT: '0' };
+  if (deployToken && repoUrl.startsWith('https://')) {
+    const basic = Buffer.from(`x-access-token:${deployToken}`, 'utf8').toString('base64');
+    env.GIT_CONFIG_COUNT = '1';
+    env.GIT_CONFIG_KEY_0 = 'http.extraheader';
+    env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${basic}`;
+  }
+  return env;
+}
+
+function assertSafeArchivePath(entryPath) {
+  const normalized = entryPath.replace(/\\/g, '/');
+  if (!normalized) return;
+  if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
+    throw new HttpError(400, `Archive contains unsafe absolute path: "${entryPath}".`);
+  }
+  const segments = normalized.split('/');
+  if (segments.includes('..')) {
+    throw new HttpError(400, `Archive contains path traversal entry: "${entryPath}".`);
+  }
+}
+
+function validateArchiveEntries(archivePath, isZip) {
+  if (isZip && process.platform !== 'win32') {
+    const listing = execFileSync('unzip', ['-Z', '-l', archivePath], { encoding: 'utf8' });
+    for (const line of listing.split('\n')) {
+      const m = line.match(/^([l\-drwxstST]{10})\s+.*\s+(\S+)$/);
+      if (m) {
+        if (m[1].startsWith('l')) {
+          throw new HttpError(400, `Archive contains disallowed symlink: "${m[2]}".`);
+        }
+        assertSafeArchivePath(m[2]);
+      }
+    }
+    const names = execFileSync('unzip', ['-Z1', archivePath], { encoding: 'utf8' });
+    for (const name of names.split(/\r?\n/)) {
+      if (name.trim()) assertSafeArchivePath(name.trim());
+    }
+    return;
+  }
+
+  const listing = execFileSync('tar', ['-tvf', archivePath], { encoding: 'utf8' });
+  for (const line of listing.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const typeChar = trimmed[0];
+    if (typeChar === 'l' || typeChar === 'h' || typeChar === 'b' || typeChar === 'c' || typeChar === 'p') {
+      throw new HttpError(400, 'Archive contains disallowed symlink or special file entry.');
+    }
+  }
+  const names = execFileSync('tar', ['-tf', archivePath], { encoding: 'utf8' });
+  for (const name of names.split(/\r?\n/)) {
+    if (name.trim()) assertSafeArchivePath(name.trim());
+  }
+}
+
+export async function deploySource(config, store, logs, server) {
+  const { root, repoDir } = serverWorkspace(config, server.id);
+  fs.mkdirSync(root, { recursive: true });
+  const ids = resolveAppUserIds(config.appUser);
+  chownIfRoot(ids, root);
+  const log = (stream, msg) => logs.append(server.id, stream, msg);
+
+  if (server.source.type === 'git') {
+    const token = store.getDeployToken(server.id);
+    const repoUrl = server.source.repoUrl;
+    const branch = server.source.branch || 'main';
+    const env = gitAuthEnv(process.env, repoUrl, token);
+
+    if (fs.existsSync(path.join(repoDir, '.git'))) {
+      log('build', `Pulling branch ${branch}...`);
+      await runExec('git', ['remote', 'set-url', 'origin', '--', repoUrl], { cwd: repoDir, env, log, ids });
+      await runExec('git', ['fetch', '--depth', '1', 'origin', '--', branch], { cwd: repoDir, env, log, ids });
+      await runExec('git', ['reset', '--hard', `origin/${branch}`], { cwd: repoDir, env, log, ids });
+    } else {
+      fs.rmSync(repoDir, { recursive: true, force: true });
+      log('build', `Cloning ${repoUrl} (${branch})...`);
+      await runExec('git', ['clone', '--depth', '1', '--branch', branch, '--', repoUrl, repoDir], {
+        cwd: root,
+        env,
+        log,
+        ids,
+      });
+    }
+    log('build', 'Git deploy complete.');
+    return;
+  }
+
+  if (server.source.type === 'share') {
+    const shareSrc = path.join(config.shareDir, server.id);
+    if (!fs.existsSync(shareSrc)) {
+      throw new HttpError(404, `Share folder not found: ${shareSrc}`);
+    }
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.cpSync(shareSrc, repoDir, { recursive: true, dereference: false });
+    chownIfRoot(ids, repoDir);
+    log('build', `Synced workspace from ${shareSrc}.`);
+    return;
+  }
+
+  throw new HttpError(400, 'Archive source requires uploading a .zip or .tar.gz file via /upload.');
+}
+
+export async function extractArchive(config, logs, server, archiveBuffer, filename) {
+  const { root, repoDir } = serverWorkspace(config, server.id);
+  fs.mkdirSync(root, { recursive: true });
+  const ids = resolveAppUserIds(config.appUser);
+  const lower = String(filename || '').toLowerCase();
+  const isTarGz = lower.endsWith('.tar.gz') || lower.endsWith('.tgz');
+  const isZip = lower.endsWith('.zip');
+  if (!isTarGz && !isZip) {
+    throw new HttpError(400, 'Only .zip, .tar.gz, and .tgz archives are supported.');
+  }
+
+  const tmpArchive = path.join(root, isZip ? 'upload.zip' : 'upload.tar.gz');
+  fs.writeFileSync(tmpArchive, archiveBuffer);
+
+  const log = (stream, msg) => logs.append(server.id, stream, msg);
+  try {
+    validateArchiveEntries(tmpArchive, isZip);
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.mkdirSync(repoDir, { recursive: true });
+    chownIfRoot(ids, root);
+
+    if (isZip && process.platform !== 'win32') {
+      await runExec('unzip', ['-o', tmpArchive, '-d', repoDir], { cwd: root, env: process.env, log, ids });
+    } else {
+      await runExec('tar', ['-xf', tmpArchive, '-C', repoDir], { cwd: root, env: process.env, log, ids });
+    }
+    log('build', `Extracted ${filename} into workspace.`);
+  } finally {
+    fs.rmSync(tmpArchive, { force: true });
+  }
+}
+
+export async function runBuildSteps(config, store, logs, server) {
+  const { root, repoDir } = serverWorkspace(config, server.id);
+  if (!fs.existsSync(repoDir)) {
+    throw new HttpError(400, 'Workspace repo/ does not exist yet. Deploy or upload code first.');
+  }
+  const ids = resolveAppUserIds(config.appUser);
+  chownIfRoot(ids, root);
+  const cwd = resolveSafeSubdir(repoDir, server.workingDir);
+  const env = { ...process.env, ...store.getRuntimeEnv(server) };
+  const log = (stream, msg) => logs.append(server.id, stream, msg);
+
+  if (server.installCmd) {
+    log('build', `$ ${server.installCmd}`);
+    await runExec(server.installCmd, [], { cwd, env, log, shell: true, ids });
+  }
+  if (server.buildCmd) {
+    log('build', `$ ${server.buildCmd}`);
+    await runExec(server.buildCmd, [], { cwd, env, log, shell: true, ids });
+  }
+  log('build', 'Build finished.');
+}

@@ -1,0 +1,29 @@
+name: "Test Server"
+slug: "test_server"
+description: "Host multiple Node.js, Python, Go, or static test servers simultaneously on HAOS."
+url: "https://github.com/nanakayjr/test-server"
+version: "0.1.0"
+arch:
+  - aarch64
+  - amd64
+ingress: true
+ingress_port: 8099
+panel_icon: "mdi:server-network"
+panel_title: "Test Server"
+init: false
+startup: application
+boot: auto
+map:
+  - share:rw
+ports:
+  3001/tcp: 3001
+  3002/tcp: 3002
+  3003/tcp: 3003
+  7001/tcp: 7001
+ports_description:
+  3001/tcp: "Test Server Slot 1 (HTTP)"
+  3002/tcp: "Test Server Slot 2 (HTTP)"
+  3003/tcp: "Test Server Slot 3 (HTTP)"
+  7001/tcp: "Optional Raw TCP Port (e.g., Ampion DLMS)"
+options: {}
+schema: {}

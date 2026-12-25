@@ -1,0 +1,30 @@
+# Local specs & project ledger
+/docs/
+/LEDGER.md
+
+# Local data, secrets & runtime artifacts
+/data/
+*.enc
+.master.key
+.env
+.env.*
+*.log
+*.tmp
+
+# Dependencies & build caches
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
