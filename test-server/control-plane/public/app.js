@@ -217,7 +217,7 @@ function renderDetail(id) {
       </div>
     </div>
 
-    <form id="form-edit-server" class="detail-section">
+    <form id="form-edit-server" class="detail-section" autocomplete="off">
       <h3>Configuration &amp; Environment</h3>
       <div class="form-grid">
         <label>Name <input name="name" value="${esc(s.name)}" required /></label>
@@ -368,8 +368,8 @@ function renderDetail(id) {
 
 function envRowHtml(k, v, secret) {
   return `<div class="env-row">
-    <input class="env-k" placeholder="KEY" value="${esc(k)}" />
-    <input class="env-v" placeholder="VALUE" value="${esc(v)}" />
+    <input class="env-k" autocomplete="off" placeholder="KEY" value="${esc(k)}" />
+    <input class="env-v" autocomplete="off" placeholder="VALUE" value="${esc(v)}" />
     <label style="display:flex;align-items:center;gap:4px;font-size:.8rem">
       <input class="env-s" type="checkbox" ${secret ? 'checked' : ''} /> Secret
     </label>
@@ -407,23 +407,23 @@ function renderSettings() {
   const pg = state.integrations.postgres || {};
   const cf = state.integrations.cloudflare || {};
   $('#view-settings').innerHTML = `
-    <form id="form-integrations" class="detail-section">
+    <form id="form-integrations" class="detail-section" autocomplete="off">
       <h2>Integration Settings (One-Time Setup)</h2>
       <p class="meta">Credentials are encrypted at rest in <code>/data/secrets.enc</code> and masked once saved.</p>
 
       <h3>PostgreSQL Admin Connection</h3>
       <div class="form-grid">
         <label>Postgres Add-on Hostname
-          <input name="pgHost" value="${esc(pg.host || '')}" placeholder="db21ed7f-postgres-latest" />
+          <input name="pgHost" autocomplete="off" value="${esc(pg.host || '')}" placeholder="db21ed7f-postgres-latest" />
         </label>
         <label>Port
-          <input name="pgPort" type="number" value="${pg.port || 5432}" />
+          <input name="pgPort" type="number" autocomplete="off" value="${pg.port || 5432}" />
         </label>
         <label>Admin Username
-          <input name="pgUser" value="${esc(pg.adminUser || 'postgres')}" />
+          <input name="pgUser" autocomplete="off" value="${esc(pg.adminUser || 'postgres')}" />
         </label>
         <label>Admin Password (POSTGRES_PASSWORD)
-          <input name="pgPass" type="password" value="${esc(pg.adminPassword || '')}" placeholder="homeassistant" />
+          <input name="pgPass" type="text" class="secret-input" autocomplete="off" spellcheck="false" value="${esc(pg.adminPassword || '')}" placeholder="homeassistant" />
         </label>
       </div>
 
@@ -431,16 +431,16 @@ function renderSettings() {
       <p class="meta">Create a scoped Cloudflare API Token with <strong>Account → Cloudflare Tunnel: Edit</strong> and <strong>Zone → DNS: Edit</strong>.</p>
       <div class="form-grid">
         <label>Cloudflare Account ID
-          <input name="cfAccountId" value="${esc(cf.accountId || '')}" placeholder="32-char account ID" />
+          <input name="cfAccountId" autocomplete="off" value="${esc(cf.accountId || '')}" placeholder="32-char account ID" />
         </label>
         <label>Cloudflare Tunnel ID
-          <input name="cfTunnelId" value="${esc(cf.tunnelId || '')}" placeholder="UUID of your HAOS tunnel" />
+          <input name="cfTunnelId" autocomplete="off" value="${esc(cf.tunnelId || '')}" placeholder="UUID of your HAOS tunnel" />
         </label>
         <label>Cloudflare Zone ID (optional, auto-creates DNS CNAMEs)
-          <input name="cfZoneId" value="${esc(cf.zoneId || '')}" placeholder="32-char zone ID for your domain" />
+          <input name="cfZoneId" autocomplete="off" value="${esc(cf.zoneId || '')}" placeholder="32-char zone ID for your domain" />
         </label>
         <label>Cloudflare API Token
-          <input name="cfApiToken" type="password" value="${esc(cf.apiToken || '')}" placeholder="Scoped API token" />
+          <input name="cfApiToken" type="text" class="secret-input" autocomplete="off" spellcheck="false" value="${esc(cf.apiToken || '')}" placeholder="Scoped API token" />
         </label>
       </div>
 
