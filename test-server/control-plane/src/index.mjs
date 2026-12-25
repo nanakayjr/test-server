@@ -1,18 +1,20 @@
 import { loadConfig } from './config.mjs';
+import { IntegrationsManager } from './integrations.mjs';
 import { LogManager } from './logs.mjs';
 import { SecretsStore } from './secrets.mjs';
 import { createControlPlaneServer } from './server.mjs';
 import { ServerStore } from './store.mjs';
 import { ProcessSupervisor } from './supervisor.mjs';
 
-export function bootstrap(env = process.env) {
+export function bootstrap(env = process.env, opts = {}) {
   const config = loadConfig(env);
   const secrets = new SecretsStore(config.dataDir);
   const store = new ServerStore(config, secrets);
   const logs = new LogManager(config, secrets);
   const supervisor = new ProcessSupervisor(config, store, logs);
-  const server = createControlPlaneServer({ config, store, logs, supervisor });
-  return { config, secrets, store, logs, supervisor, server };
+  const integrations = new IntegrationsManager(config, secrets, store, opts);
+  const server = createControlPlaneServer({ config, store, logs, supervisor, integrations });
+  return { config, secrets, store, logs, supervisor, integrations, server };
 }
 
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'));

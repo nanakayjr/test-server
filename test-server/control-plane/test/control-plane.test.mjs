@@ -317,3 +317,149 @@ test('security hardening: partial PUT preserves secrets, SSRF/git/URL/tar-slip b
     try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
   }
 });
+
+test('integrations: encrypted settings, Postgres auto-provisioning, and Cloudflare Tunnel + DNS sync', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-server-integ-'));
+  const psqlCalls = [];
+  const cfCalls = [];
+
+  const mockExecPsql = async ({ host, port, adminUser, adminPassword, sql }) => {
+    psqlCalls.push({ host, port, adminUser, adminPassword, sql });
+    return ''; // role/db do not exist yet
+  };
+
+  const mockFetch = async (url, init = {}) => {
+    cfCalls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+    if (url.includes('/cfd_tunnel/') && (init.method || 'GET') === 'GET') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          result: {
+            config: {
+              ingress: [
+                { hostname: 'ha.example.com', service: 'http://homeassistant:8123' },
+                { service: 'http_status:404' },
+              ],
+            },
+          },
+        }),
+      };
+    }
+    if (url.includes('/dns_records?')) {
+      return { ok: true, status: 200, json: async () => ({ success: true, result: [] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'ok' } }) };
+  };
+
+  const app = bootstrap(
+    { DATA_DIR: dataDir, INGRESS_ONLY: '0', ADDON_HOSTNAME: 'local-test-server' },
+    { execPsql: mockExecPsql, fetchFn: mockFetch },
+  );
+  const baseUrl = await listen(app.server);
+
+  try {
+    // 1. Save Postgres & Cloudflare settings; verify secrets are masked and encrypted
+    const saveRes = await fetch(`${baseUrl}/api/integrations`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        postgres: { host: 'db21ed7f-postgres-latest', port: 5432, adminUser: 'postgres', adminPassword: 'pg-admin-secret' },
+        cloudflare: { accountId: 'acct12345678', tunnelId: 'tunn12345678', zoneId: 'zone12345678', apiToken: 'cf-token-secret' },
+      }),
+    });
+    assert.equal(saveRes.status, 200);
+    const saved = await saveRes.json();
+    assert.equal(saved.postgres.adminPassword, '********');
+    assert.equal(saved.cloudflare.apiToken, '********');
+    assert.equal(saved.postgres.configured, true);
+    assert.equal(saved.cloudflare.configured, true);
+
+    // Partial update preserves masked credentials
+    const partialRes = await fetch(`${baseUrl}/api/integrations`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ postgres: { port: 5432 } }),
+    });
+    assert.equal(partialRes.status, 200);
+    const partial = await partialRes.json();
+    assert.equal(partial.postgres.adminPassword, '********');
+    assert.equal(partial.cloudflare.apiToken, '********');
+
+    // Create a server
+    const srvRes = await fetch(`${baseUrl}/api/servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'app1', name: 'App 1', runtime: 'node', port: 13010, startCmd: 'node a.js' }),
+    });
+    assert.equal(srvRes.status, 201);
+
+    // 2. Reject reserved / unsafe DB names
+    for (const badDb of ['homeassistant', 'postgres', 'bad;DROP TABLE x']) {
+      const r = await fetch(`${baseUrl}/api/servers/app1/provision-db`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ dbName: badDb }),
+      });
+      assert.equal(r.status, 400);
+    }
+
+    // Provision valid DB and verify encrypted DATABASE_URL is attached to server
+    const provRes = await fetch(`${baseUrl}/api/servers/app1/provision-db`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ dbName: 'app_1_dev' }),
+    });
+    assert.equal(provRes.status, 200);
+    const provData = await provRes.json();
+    assert.equal(provData.dbName, 'app_1_dev');
+    assert.equal(provData.roleName, 'app_1');
+    assert.equal(provData.server.env.DATABASE_URL, '********');
+    assert.ok(psqlCalls.some((c) => c.sql.includes('CREATE ROLE "app_1"')));
+    assert.ok(psqlCalls.some((c) => c.sql.includes('CREATE DATABASE "app_1_dev" OWNER "app_1"')));
+    const runtimeDbUrl = app.secrets.getServerSecrets('app1').DATABASE_URL;
+    assert.match(runtimeDbUrl, /^postgres:\/\/app_1:[0-9a-f]{48}@db21ed7f-postgres-latest:5432\/app_1_dev$/);
+
+    // 3. Reject invalid domain
+    const badDomRes = await fetch(`${baseUrl}/api/servers/app1/sync-domains`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ domains: ['not a domain!'] }),
+    });
+    assert.equal(badDomRes.status, 400);
+
+    // Sync valid domain to Cloudflare Tunnel + DNS
+    const syncRes = await fetch(`${baseUrl}/api/servers/app1/sync-domains`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ domains: ['app1.example.com'] }),
+    });
+    assert.equal(syncRes.status, 200);
+    const syncData = await syncRes.json();
+    assert.equal(syncData.syncedToCloudflare, true);
+    assert.deepEqual(syncData.domains, ['app1.example.com']);
+
+    const putTunnel = cfCalls.find((c) => c.method === 'PUT' && c.url.includes('/cfd_tunnel/'));
+    assert.ok(putTunnel);
+    assert.deepEqual(putTunnel.body.config.ingress, [
+      { hostname: 'ha.example.com', service: 'http://homeassistant:8123' },
+      { hostname: 'app1.example.com', service: 'http://local-test-server:13010' },
+      { service: 'http_status:404' },
+    ]);
+
+    const postDns = cfCalls.find((c) => c.method === 'POST' && c.url.includes('/dns_records'));
+    assert.ok(postDns);
+    assert.deepEqual(postDns.body, {
+      type: 'CNAME',
+      name: 'app1.example.com',
+      content: 'tunn12345678.cfargotunnel.com',
+      proxied: true,
+    });
+  } finally {
+    await app.supervisor.stopAll();
+    app.server.closeAllConnections?.();
+    await new Promise((r) => app.server.close(r));
+    try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+  }
+});

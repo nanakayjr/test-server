@@ -15,7 +15,8 @@
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-view="dashboard" type="button">Servers</button>
-      <button class="tab" data-view="docs" type="button">Docs (Postgres &amp; Cloudflared)</button>
+      <button class="tab" data-view="settings" type="button">Settings (Postgres &amp; Cloudflare)</button>
+      <button class="tab" data-view="docs" type="button">Docs</button>
     </nav>
     <button class="btn primary" id="btn-new-server" type="button">+ New Server</button>
   </header>
@@ -36,6 +37,9 @@
 
     <!-- Server Detail View -->
     <section id="view-detail" class="hidden"></section>
+
+    <!-- Settings View -->
+    <section id="view-settings" class="hidden"></section>
 
     <!-- Docs View -->
     <section id="view-docs" class="hidden docs"></section>
@@ -99,6 +103,12 @@
         </label>
         <label class="check">
           <input name="autoStart" type="checkbox" checked /> Auto-start on HAOS boot
+        </label>
+        <label>Auto-Provision Postgres DB (optional)
+          <input name="dbName" pattern="[a-z][a-z0-9_]{0,62}" placeholder="app_1_dev" />
+        </label>
+        <label>Domains / Subdomains (comma-separated, optional)
+          <input name="domains" placeholder="app-test.yourdomain.site, api-test.yourdomain.site" />
         </label>
       </div>
       <div class="modal-foot">

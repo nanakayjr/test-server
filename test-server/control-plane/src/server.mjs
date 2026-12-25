@@ -68,7 +68,7 @@ function enrichServer(config, supervisor, pubServer) {
   };
 }
 
-export function createControlPlaneServer({ config, store, logs, supervisor }) {
+export function createControlPlaneServer({ config, store, logs, supervisor, integrations }) {
   return http.createServer(async (req, res) => {
     try {
       const remoteIp = req.socket.remoteAddress || '';
@@ -88,6 +88,17 @@ export function createControlPlaneServer({ config, store, logs, supervisor }) {
           store.listRaw().length,
         );
         sendJson(res, 200, system);
+        return;
+      }
+
+      if (pathname === '/api/integrations' && method === 'GET') {
+        sendJson(res, 200, integrations.getPublicSettings());
+        return;
+      }
+
+      if (pathname === '/api/integrations' && method === 'PUT') {
+        const body = await readJson(req);
+        sendJson(res, 200, integrations.updateSettings(body));
         return;
       }
 
@@ -168,6 +179,18 @@ export function createControlPlaneServer({ config, store, logs, supervisor }) {
           const buf = await readBody(req, MAX_UPLOAD_BYTES);
           await extractArchive(config, logs, server, buf, filename);
           sendJson(res, 200, { ok: true, bytes: buf.length });
+          return;
+        }
+        if (sub === 'provision-db' && method === 'POST') {
+          const body = await readJson(req);
+          const result = await integrations.provisionPostgresDb(id, body);
+          sendJson(res, 200, { ...result, server: enrichServer(config, supervisor, result.server) });
+          return;
+        }
+        if (sub === 'sync-domains' && method === 'POST') {
+          const body = await readJson(req);
+          const result = await integrations.syncCloudflareDomains(id, body.domains);
+          sendJson(res, 200, { ...result, server: enrichServer(config, supervisor, result.server) });
           return;
         }
         if (sub === 'logs' && method === 'GET') {

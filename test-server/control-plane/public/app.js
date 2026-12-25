@@ -2,6 +2,7 @@ const state = {
   view: 'dashboard',
   selectedId: null,
   system: { hostname: 'local-test-server', runningCount: 0, totalCount: 0 },
+  integrations: { postgres: {}, cloudflare: {}, additionalHostsYaml: '' },
   servers: [],
   logSource: null,
   logFilter: 'all',
@@ -48,11 +49,13 @@ function closeLogStream() {
 
 async function refresh() {
   try {
-    const [sys, list] = await Promise.all([api('/system'), api('/servers')]);
+    const [sys, list, integ] = await Promise.all([api('/system'), api('/servers'), api('/integrations')]);
     state.system = sys;
     state.servers = list.servers;
+    state.integrations = integ;
     renderSystemBar();
     if (state.view === 'dashboard') renderDashboard();
+    if (state.view === 'settings') renderSettings();
     if (state.view === 'docs') renderDocs();
     if (state.view === 'detail' && state.selectedId) {
       const s = state.servers.find((x) => x.id === state.selectedId);
@@ -77,10 +80,12 @@ function setView(view, serverId = null) {
   state.selectedId = serverId;
   $('#view-dashboard').classList.toggle('hidden', view !== 'dashboard');
   $('#view-detail').classList.toggle('hidden', view !== 'detail');
+  $('#view-settings').classList.toggle('hidden', view !== 'settings');
   $('#view-docs').classList.toggle('hidden', view !== 'docs');
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'dashboard') renderDashboard();
   if (view === 'detail' && serverId) renderDetail(serverId);
+  if (view === 'settings') renderSettings();
   if (view === 'docs') renderDocs();
 }
 
@@ -106,6 +111,7 @@ function renderDashboard() {
         <span>${esc(s.internalUrl)}</span>
         <button class="btn ghost" data-copy="${esc(s.internalUrl)}" type="button">Copy</button>
       </div>
+      ${s.domains?.length ? `<div class="meta">Public: ${s.domains.map((d) => `<a href="https://${esc(d)}" target="_blank" rel="noopener" style="color:var(--accent)">https://${esc(d)}</a>`).join(' · ')}</div>` : ''}
       <div class="meta">${esc(tel)} ${st.uptimeSec ? `· up ${st.uptimeSec}s` : ''}</div>
       <div class="actions">
         <button class="btn" data-act="start" data-id="${esc(s.id)}" type="button">Start</button>
@@ -162,6 +168,31 @@ function renderDetail(id) {
         ${s.source?.type !== 'archive' ? `<button class="btn" data-act="deploy" data-id="${esc(s.id)}" type="button">Pull &amp; Rebuild</button>` : ''}
         <button class="btn" data-act="build" data-id="${esc(s.id)}" type="button">Run Build</button>
         <button class="btn danger" data-act="delete" data-id="${esc(s.id)}" type="button">Delete Server</button>
+      </div>
+    </div>
+
+    <div class="detail-section">
+      <h3>Database &amp; Domains (1-Click Provisioning)</h3>
+      <div class="form-grid">
+        <label>PostgreSQL Database Name
+          <input id="prov-db-name" value="${esc(s.dbName || '')}" placeholder="app_1_dev" />
+        </label>
+        <label>Role Name (optional, defaults from DB)
+          <input id="prov-role-name" placeholder="app_1" />
+        </label>
+      </div>
+      <div class="actions" style="margin:8px 0 14px">
+        <button class="btn primary" id="btn-provision-db" type="button">Provision Postgres DB &amp; Set DATABASE_URL</button>
+        <span class="meta">${s.env?.DATABASE_URL ? 'DATABASE_URL is set (encrypted).' : 'Configure Postgres once in the Settings tab.'}</span>
+      </div>
+      <div class="form-grid">
+        <label class="full">Public Domains / Subdomains (comma-separated)
+          <input id="prov-domains" value="${esc((s.domains || []).join(', '))}" placeholder="app-test.yourdomain.site, api-test.yourdomain.site" />
+        </label>
+      </div>
+      <div class="actions" style="margin-top:8px">
+        <button class="btn primary" id="btn-sync-domains" type="button">${state.integrations.cloudflare?.configured ? 'Sync Routes &amp; DNS to Cloudflare' : 'Save Domains &amp; Generate YAML'}</button>
+        ${s.domains?.length ? s.domains.map((d) => `<a class="btn" href="https://${esc(d)}" target="_blank" rel="noopener">Open https://${esc(d)}</a>`).join('') : ''}
       </div>
     </div>
 
@@ -227,6 +258,41 @@ function renderDetail(id) {
   `;
 
   $('#btn-back').onclick = () => setView('dashboard');
+  $('#btn-provision-db').onclick = async () => {
+    const dbName = $('#prov-db-name').value.trim();
+    const roleName = $('#prov-role-name').value.trim();
+    if (!dbName) return toast('Enter a database name first.', true);
+    try {
+      const res = await api(`/servers/${encodeURIComponent(id)}/provision-db`, {
+        method: 'POST',
+        body: JSON.stringify({ dbName, roleName }),
+      });
+      toast(`Provisioned DB "${res.dbName}" (role "${res.roleName}") and saved encrypted DATABASE_URL.`);
+      await refresh();
+      renderDetail(id);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+  $('#btn-sync-domains').onclick = async () => {
+    const raw = $('#prov-domains').value.trim();
+    const domains = raw ? raw.split(',').map((d) => d.trim()).filter(Boolean) : [];
+    try {
+      const res = await api(`/servers/${encodeURIComponent(id)}/sync-domains`, {
+        method: 'POST',
+        body: JSON.stringify({ domains }),
+      });
+      toast(
+        res.syncedToCloudflare
+          ? `Synced ${domains.length} domain(s) to Cloudflare Tunnel.`
+          : 'Domains saved. Copy additional_hosts YAML from the Settings tab.',
+      );
+      await refresh();
+      renderDetail(id);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
   $('#btn-add-env').onclick = () => $('#env-rows').insertAdjacentHTML('beforeend', envRowHtml('', '', false));
   $('#btn-clear-logs').onclick = async () => {
     await api(`/servers/${encodeURIComponent(id)}/logs`, { method: 'DELETE' });
@@ -333,6 +399,89 @@ function renderLogs() {
     `<div class="log-${esc(l.stream)}">[${esc(l.ts.slice(11, 19))}] [${esc(l.stream)}] ${esc(l.text)}</div>`
   ).join('');
   box.scrollTop = box.scrollHeight;
+}
+
+function renderSettings() {
+  const pg = state.integrations.postgres || {};
+  const cf = state.integrations.cloudflare || {};
+  $('#view-settings').innerHTML = `
+    <form id="form-integrations" class="detail-section">
+      <h2>Integration Settings (One-Time Setup)</h2>
+      <p class="meta">Credentials are encrypted at rest in <code>/data/secrets.enc</code> and masked once saved.</p>
+
+      <h3>PostgreSQL Admin Connection</h3>
+      <div class="form-grid">
+        <label>Postgres Add-on Hostname
+          <input name="pgHost" value="${esc(pg.host || '')}" placeholder="db21ed7f-postgres-latest" />
+        </label>
+        <label>Port
+          <input name="pgPort" type="number" value="${pg.port || 5432}" />
+        </label>
+        <label>Admin Username
+          <input name="pgUser" value="${esc(pg.adminUser || 'postgres')}" />
+        </label>
+        <label>Admin Password (POSTGRES_PASSWORD)
+          <input name="pgPass" type="password" value="${esc(pg.adminPassword || '')}" placeholder="homeassistant" />
+        </label>
+      </div>
+
+      <h3 style="margin-top:20px">Cloudflare Tunnel API (Optional — for Automatic Subdomain Routing)</h3>
+      <p class="meta">Create a scoped Cloudflare API Token with <strong>Account → Cloudflare Tunnel: Edit</strong> and <strong>Zone → DNS: Edit</strong>.</p>
+      <div class="form-grid">
+        <label>Cloudflare Account ID
+          <input name="cfAccountId" value="${esc(cf.accountId || '')}" placeholder="32-char account ID" />
+        </label>
+        <label>Cloudflare Tunnel ID
+          <input name="cfTunnelId" value="${esc(cf.tunnelId || '')}" placeholder="UUID of your HAOS tunnel" />
+        </label>
+        <label>Cloudflare Zone ID (optional, auto-creates DNS CNAMEs)
+          <input name="cfZoneId" value="${esc(cf.zoneId || '')}" placeholder="32-char zone ID for your domain" />
+        </label>
+        <label>Cloudflare API Token
+          <input name="cfApiToken" type="password" value="${esc(cf.apiToken || '')}" placeholder="Scoped API token" />
+        </label>
+      </div>
+
+      <div class="actions" style="margin-top:14px">
+        <button class="btn primary" type="submit">Save Integration Settings</button>
+      </div>
+    </form>
+
+    <div class="detail-section docs">
+      <h3>Fallback: Cloudflared <code>additional_hosts</code> YAML</h3>
+      <p class="meta">If you prefer local Cloudflared configuration without a Cloudflare API token, paste this into your Cloudflared add-on:</p>
+      <pre id="yaml-fallback">${esc(state.integrations.additionalHostsYaml || '')}</pre>
+      <button class="btn" data-copy="${esc(state.integrations.additionalHostsYaml || '')}" type="button">Copy YAML</button>
+    </div>
+  `;
+
+  $('#form-integrations').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/integrations', {
+        method: 'PUT',
+        body: JSON.stringify({
+          postgres: {
+            host: fd.get('pgHost'),
+            port: Number(fd.get('pgPort') || 5432),
+            adminUser: fd.get('pgUser'),
+            adminPassword: fd.get('pgPass'),
+          },
+          cloudflare: {
+            accountId: fd.get('cfAccountId'),
+            tunnelId: fd.get('cfTunnelId'),
+            zoneId: fd.get('cfZoneId'),
+            apiToken: fd.get('cfApiToken'),
+          },
+        }),
+      });
+      toast('Integration settings saved.');
+      await refresh();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
 }
 
 function renderDocs() {
@@ -448,11 +597,37 @@ $('#form-new-server').onsubmit = async (e) => {
     memoryLimitMb: fd.get('memoryLimitMb') ? Number(fd.get('memoryLimitMb')) : null,
     autoStart: fd.get('autoStart') === 'on',
   };
+  const dbName = String(fd.get('dbName') || '').trim();
+  const domainsRaw = String(fd.get('domains') || '').trim();
+  const domains = domainsRaw ? domainsRaw.split(',').map((d) => d.trim()).filter(Boolean) : [];
   try {
     const created = await api('/servers', { method: 'POST', body: JSON.stringify(payload) });
+    const notes = [`Created ${created.id} on port ${created.port}`];
+    if (dbName) {
+      try {
+        await api(`/servers/${encodeURIComponent(created.id)}/provision-db`, {
+          method: 'POST',
+          body: JSON.stringify({ dbName }),
+        });
+        notes.push(`DB ${dbName} provisioned`);
+      } catch (err) {
+        notes.push(`DB skipped: ${err.message}`);
+      }
+    }
+    if (domains.length > 0) {
+      try {
+        const res = await api(`/servers/${encodeURIComponent(created.id)}/sync-domains`, {
+          method: 'POST',
+          body: JSON.stringify({ domains }),
+        });
+        notes.push(res.syncedToCloudflare ? 'Cloudflare synced' : 'domains saved');
+      } catch (err) {
+        notes.push(`Domains skipped: ${err.message}`);
+      }
+    }
     modal.close();
     e.target.reset();
-    toast(`Created ${created.id} on port ${created.port}`);
+    toast(notes.join(' · '));
     await refresh();
   } catch (err) {
     toast(err.message, true);

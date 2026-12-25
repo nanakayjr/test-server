@@ -6,6 +6,7 @@ export const VALID_SOURCE_TYPES = new Set(['git', 'archive', 'share']);
 export const ID_REGEX = /^[a-z0-9][a-z0-9-]{0,47}$/;
 export const GIT_URL_REGEX = /^(https?:\/\/|ssh:\/\/|git@)[^\s]+$/;
 export const GIT_BRANCH_REGEX = /^[a-zA-Z0-9._/-]{1,128}$/;
+export const DOMAIN_REGEX = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 export const DEFAULT_PORT_MIN = 3001;
 export const DEFAULT_PORT_MAX = 3099;
 const BLOCKED_PROXY_HOSTS = new Set(['supervisor', 'hassio', '172.30.32.2', '::ffff:172.30.32.2']);
@@ -184,6 +185,16 @@ export function validateServerInput(input, existingServers, controlPort, current
     ? [...new Set(input.secretKeys.map((k) => String(k).trim()).filter(Boolean))]
     : [];
 
+  const domains = Array.isArray(input.domains)
+    ? [...new Set(input.domains.map((d) => String(d).trim().toLowerCase()).filter(Boolean))]
+    : [];
+  for (const d of domains) {
+    if (!DOMAIN_REGEX.test(d)) {
+      throw new HttpError(400, `Invalid domain name "${d}".`);
+    }
+  }
+  const dbName = String(input.dbName || '').trim();
+
   return {
     id,
     name,
@@ -204,6 +215,8 @@ export function validateServerInput(input, existingServers, controlPort, current
     healthPath,
     autoStart: Boolean(input.autoStart),
     memoryLimitMb,
+    dbName,
+    domains,
     env,
     secretKeys,
   };
