@@ -48,12 +48,14 @@ export function prepareGitAuth(baseEnv, repoUrl, deployToken, dataDir, ids = nul
   if (!token) return { env, cleanup };
 
   if (token.startsWith('-----BEGIN ') && (repoUrl.startsWith('ssh://') || repoUrl.startsWith('git@'))) {
-    const keyFile = path.join(dataDir, `.git-key-${crypto.randomBytes(8).toString('hex')}`);
-    const knownHosts = path.join(dataDir, 'known_hosts');
-    fs.mkdirSync(dataDir, { recursive: true });
+    const sshDir = path.join(dataDir, 'apps');
+    const keyFile = path.join(sshDir, `.git-key-${crypto.randomBytes(8).toString('hex')}`);
+    const knownHosts = path.join(sshDir, 'known_hosts');
+    fs.mkdirSync(sshDir, { recursive: true });
     fs.writeFileSync(keyFile, token.endsWith('\n') ? token : `${token}\n`, { mode: 0o600 });
     try { fs.chmodSync(keyFile, 0o600); } catch {}
     chownIfRoot(ids, keyFile);
+    if (fs.existsSync(knownHosts)) chownIfRoot(ids, knownHosts);
     env.GIT_SSH_COMMAND = `ssh -i "${keyFile}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="${knownHosts}"`;
     cleanup = () => {
       try { fs.rmSync(keyFile, { force: true }); } catch {}

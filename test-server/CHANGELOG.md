@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.6
+
+- **Deploy/Build Safety:** `Pull & Rebuild` and `Run Build` now stop a running/crash-looping server before pulling or running `npm ci` so `node_modules` is never modified out from under a live process.
+- **Server Detail UI:** Converted Configuration & Environment from `<form>` to `<div>` + `<button type="button">` (preventing Chrome Password Manager interception) and re-rendered Detail immediately after Save so newly saved secrets mask to `********`.
+- **Settings Load Race:** Opening the **Settings** tab now fetches fresh `/api/integrations` state on tab switch so it never shows blank on slow initial loads.
+- **SSH Deploy Keys & Pi 4 Performance:** Moved SSH `known_hosts` and temp deploy keys into `/data/apps` (writable by `appuser`) and skipped redundant recursive `chown -R` on every process start when `repo/` is already owned by `appuser`.
+
+## 0.2.5
+
+- Switched Postgres Admin Key and Cloudflare API Token inputs to single-line `<textarea>` elements (which Chrome's Password Manager ignores completely).
+- Added `Cache-Control: no-store`, asset cache-busting (`?v=0.2.5`), and a visible UI version badge in the top bar so Home Assistant Ingress never serves stale cached UI scripts.
+
 ## 0.2.4
 
 - Fixed a bug where the 5-second background telemetry refresh re-rendered the **Settings** tab and cleared unsaved input while typing.

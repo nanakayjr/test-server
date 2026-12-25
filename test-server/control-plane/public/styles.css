@@ -147,6 +147,13 @@ input, select, textarea {
   font-family: inherit;
 }
 .secret-input { -webkit-text-security: disc; }
+.single-line-input {
+  resize: none;
+  overflow: hidden;
+  white-space: nowrap;
+  height: 36px;
+  line-height: 20px;
+}
 
 .modal {
   background: var(--panel);

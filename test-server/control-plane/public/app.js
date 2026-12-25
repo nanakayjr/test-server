@@ -72,7 +72,7 @@ function renderSystemBar() {
   $('#sys-cpu').textContent = `${s.loadAvg1m ?? 0} (${s.cpuCount ?? '?'} cores)`;
 }
 
-function setView(view, serverId = null) {
+async function setView(view, serverId = null) {
   closeLogStream();
   state.view = view;
   state.selectedId = serverId;
@@ -83,7 +83,10 @@ function setView(view, serverId = null) {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'dashboard') renderDashboard();
   if (view === 'detail' && serverId) renderDetail(serverId);
-  if (view === 'settings') renderSettings();
+  if (view === 'settings') {
+    try { state.integrations = await api('/integrations'); } catch {}
+    renderSettings();
+  }
   if (view === 'docs') renderDocs();
 }
 
@@ -215,10 +218,10 @@ function renderDetail(id) {
       </div>
     </div>
 
-    <form id="form-edit-server" class="detail-section" autocomplete="off">
+    <div id="form-edit-server" class="detail-section">
       <h3>Configuration &amp; Environment</h3>
       <div class="form-grid">
-        <label>Name <input name="name" value="${esc(s.name)}" required /></label>
+        <label>Name <input name="name" autocomplete="off" data-lpignore="true" value="${esc(s.name)}" required /></label>
         <label>Runtime
           <select name="runtime">
             ${['node', 'python', 'binary', 'static'].map((r) => `<option value="${r}" ${s.runtime === r ? 'selected' : ''}>${r}</option>`).join('')}
@@ -229,19 +232,19 @@ function renderDetail(id) {
             ${['git', 'archive', 'share'].map((t) => `<option value="${t}" ${s.source?.type === t ? 'selected' : ''}>${t}</option>`).join('')}
           </select>
         </label>
-        <label>Git Branch <input name="branch" value="${esc(s.source?.branch || 'main')}" /></label>
-        <label class="full">Git Repo URL (HTTPS or SSH) <input name="repoUrl" value="${esc(s.source?.repoUrl || '')}" /></label>
+        <label>Git Branch <input name="branch" autocomplete="off" value="${esc(s.source?.branch || 'main')}" /></label>
+        <label class="full">Git Repo URL (HTTPS or SSH) <input name="repoUrl" autocomplete="off" value="${esc(s.source?.repoUrl || '')}" /></label>
         <label class="full">Private Git Token (PAT / user:token) or SSH Private Key (masked if set)
-          <textarea name="deployToken" rows="2" placeholder="Leave as ******** to keep existing token/key">${esc(s.source?.deployToken || '')}</textarea>
+          <textarea name="deployToken" rows="2" autocomplete="off" spellcheck="false" data-lpignore="true" placeholder="Leave as ******** to keep existing token/key">${esc(s.source?.deployToken || '')}</textarea>
         </label>
         <label>HTTP Port <input name="port" type="number" value="${s.port}" required /></label>
-        <label>Extra TCP Ports (comma-separated) <input name="extraTcpPorts" value="${esc((s.extraTcpPorts || []).join(','))}" /></label>
-        <label>Working Dir <input name="workingDir" value="${esc(s.workingDir || '.')}" /></label>
-        <label>Health Path <input name="healthPath" value="${esc(s.healthPath || '/healthz')}" /></label>
-        <label class="full">Install Command <input name="installCmd" value="${esc(s.installCmd || '')}" /></label>
-        <label class="full">Build Command <input name="buildCmd" value="${esc(s.buildCmd || '')}" /></label>
-        <label class="full">Start Command <input name="startCmd" value="${esc(s.startCmd || '')}" /></label>
-        <label>Static API Proxy Target <input name="apiProxyTarget" value="${esc(s.apiProxyTarget || '')}" placeholder="http://127.0.0.1:3001" /></label>
+        <label>Extra TCP Ports (comma-separated) <input name="extraTcpPorts" autocomplete="off" value="${esc((s.extraTcpPorts || []).join(','))}" /></label>
+        <label>Working Dir <input name="workingDir" autocomplete="off" value="${esc(s.workingDir || '.')}" /></label>
+        <label>Health Path <input name="healthPath" autocomplete="off" value="${esc(s.healthPath || '/healthz')}" /></label>
+        <label class="full">Install Command <input name="installCmd" autocomplete="off" value="${esc(s.installCmd || '')}" /></label>
+        <label class="full">Build Command <input name="buildCmd" autocomplete="off" value="${esc(s.buildCmd || '')}" /></label>
+        <label class="full">Start Command <input name="startCmd" autocomplete="off" value="${esc(s.startCmd || '')}" /></label>
+        <label>Static API Proxy Target <input name="apiProxyTarget" autocomplete="off" value="${esc(s.apiProxyTarget || '')}" placeholder="http://127.0.0.1:3001" /></label>
         <label>Memory Limit (MB) <input name="memoryLimitMb" type="number" value="${s.memoryLimitMb ?? ''}" /></label>
         <label class="check"><input name="autoStart" type="checkbox" ${s.autoStart ? 'checked' : ''} /> Auto-start on boot</label>
       </div>
@@ -252,9 +255,9 @@ function renderDetail(id) {
       </div>
       <div class="actions" style="margin-top:8px">
         <button class="btn" id="btn-add-env" type="button">+ Add Variable</button>
-        <button class="btn primary" type="submit">Save Configuration</button>
+        <button class="btn primary" id="btn-save-server" type="button">Save Configuration</button>
       </div>
-    </form>
+    </div>
   `;
 
   $('#btn-back').onclick = () => setView('dashboard');
@@ -314,9 +317,9 @@ function renderDetail(id) {
       toast(err.message, true);
     }
   };
-  $('#form-edit-server').onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
+  $('#btn-save-server').onclick = async () => {
+    const root = $('#form-edit-server');
+    const val = (name) => root.querySelector(`[name="${name}"]`)?.value ?? '';
     const env = {};
     const secretKeys = [];
     document.querySelectorAll('#env-rows .env-row').forEach((row) => {
@@ -328,27 +331,27 @@ function renderDetail(id) {
         if (isSec) secretKeys.push(k);
       }
     });
-    const extraRaw = String(fd.get('extraTcpPorts') || '').trim();
+    const extraRaw = String(val('extraTcpPorts')).trim();
     const extraTcpPorts = extraRaw ? extraRaw.split(',').map((x) => Number(x.trim())).filter(Boolean) : [];
     const payload = {
-      name: fd.get('name'),
-      runtime: fd.get('runtime'),
+      name: val('name'),
+      runtime: val('runtime'),
       source: {
-        type: fd.get('sourceType'),
-        repoUrl: fd.get('repoUrl'),
-        branch: fd.get('branch'),
-        deployToken: fd.get('deployToken'),
+        type: val('sourceType'),
+        repoUrl: val('repoUrl'),
+        branch: val('branch'),
+        deployToken: val('deployToken'),
       },
-      port: Number(fd.get('port')),
+      port: Number(val('port')),
       extraTcpPorts,
-      workingDir: fd.get('workingDir'),
-      healthPath: fd.get('healthPath'),
-      installCmd: fd.get('installCmd'),
-      buildCmd: fd.get('buildCmd'),
-      startCmd: fd.get('startCmd'),
-      apiProxyTarget: fd.get('apiProxyTarget'),
-      memoryLimitMb: fd.get('memoryLimitMb') ? Number(fd.get('memoryLimitMb')) : null,
-      autoStart: fd.get('autoStart') === 'on',
+      workingDir: val('workingDir'),
+      healthPath: val('healthPath'),
+      installCmd: val('installCmd'),
+      buildCmd: val('buildCmd'),
+      startCmd: val('startCmd'),
+      apiProxyTarget: val('apiProxyTarget'),
+      memoryLimitMb: val('memoryLimitMb') ? Number(val('memoryLimitMb')) : null,
+      autoStart: root.querySelector('[name="autoStart"]')?.checked ?? false,
       env,
       secretKeys,
     };
@@ -356,6 +359,7 @@ function renderDetail(id) {
       await api(`/servers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });
       toast('Configuration saved.');
       await refresh();
+      renderDetail(id);
     } catch (err) {
       toast(err.message, true);
     }
@@ -420,8 +424,8 @@ function renderSettings() {
         <label>Admin Role
           <input id="pg-db-role" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" value="${esc(pg.adminUser || 'postgres')}" />
         </label>
-        <label>Admin Secret (POSTGRES_PASSWORD)
-          <input id="pg-db-key" type="text" class="secret-input" autocomplete="one-time-code" spellcheck="false" data-lpignore="true" data-1p-ignore="true" value="${esc(pg.adminPassword || '')}" placeholder="homeassistant" />
+        <label>Postgres Admin Key
+          <textarea id="pg-db-key" rows="1" class="single-line-input" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="homeassistant">${esc(pg.adminPassword || '')}</textarea>
         </label>
       </div>
 
@@ -438,7 +442,7 @@ function renderSettings() {
           <input id="cf-zone" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" value="${esc(cf.zoneId || '')}" placeholder="32-char zone ID for your domain" />
         </label>
         <label>Cloudflare API Token
-          <input id="cf-key" type="text" class="secret-input" autocomplete="one-time-code" spellcheck="false" data-lpignore="true" data-1p-ignore="true" value="${esc(cf.apiToken || '')}" placeholder="Scoped API token" />
+          <textarea id="cf-key" rows="1" class="single-line-input" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Scoped API token">${esc(cf.apiToken || '')}</textarea>
         </label>
       </div>
 
@@ -455,22 +459,26 @@ function renderSettings() {
     </div>
   `;
 
+  for (const el of [$('#pg-db-key'), $('#cf-key')]) {
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  }
+
   $('#btn-save-integrations').onclick = async () => {
     try {
       await api('/integrations', {
         method: 'PUT',
         body: JSON.stringify({
           postgres: {
-            host: $('#pg-db-host').value,
+            host: $('#pg-db-host').value.trim(),
             port: Number($('#pg-db-port').value || 5432),
-            adminUser: $('#pg-db-role').value,
-            adminPassword: $('#pg-db-key').value,
+            adminUser: $('#pg-db-role').value.trim(),
+            adminPassword: $('#pg-db-key').value.trim(),
           },
           cloudflare: {
-            accountId: $('#cf-acct').value,
-            tunnelId: $('#cf-tunn').value,
-            zoneId: $('#cf-zone').value,
-            apiToken: $('#cf-key').value,
+            accountId: $('#cf-acct').value.trim(),
+            tunnelId: $('#cf-tunn').value.trim(),
+            zoneId: $('#cf-zone').value.trim(),
+            apiToken: $('#cf-key').value.trim(),
           },
         }),
       });

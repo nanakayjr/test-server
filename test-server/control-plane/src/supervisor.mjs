@@ -157,7 +157,9 @@ export class ProcessSupervisor {
 
     if (this.appUserIds) {
       try {
-        execFileSync('chown', ['-R', `${this.appUserIds.uid}:${this.appUserIds.gid}`, root]);
+        if (fs.statSync(repoDir).uid !== this.appUserIds.uid) {
+          execFileSync('chown', ['-R', `${this.appUserIds.uid}:${this.appUserIds.gid}`, root]);
+        }
       } catch {}
     }
 

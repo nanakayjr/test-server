@@ -160,6 +160,7 @@ export function createControlPlaneServer({ config, store, logs, supervisor, inte
         }
         if (sub === 'deploy' && method === 'POST') {
           const server = store.getRaw(id);
+          await supervisor.stop(id);
           await deploySource(config, store, logs, server);
           if (url.searchParams.get('build') !== '0') {
             await runBuildSteps(config, store, logs, server);
@@ -169,6 +170,7 @@ export function createControlPlaneServer({ config, store, logs, supervisor, inte
         }
         if (sub === 'build' && method === 'POST') {
           const server = store.getRaw(id);
+          await supervisor.stop(id);
           await runBuildSteps(config, store, logs, server);
           sendJson(res, 200, { ok: true });
           return;
@@ -245,7 +247,11 @@ export function createControlPlaneServer({ config, store, logs, supervisor, inte
         ? candidate
         : path.join(PUBLIC_DIR, 'index.html');
       const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': MIME[ext] || 'application/octet-stream' });
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'cache-control': 'no-store',
+        'content-type': MIME[ext] || 'application/octet-stream',
+      });
       fs.createReadStream(filePath).pipe(res);
     } catch (err) {
       const status = err instanceof HttpError ? err.statusCode : 500;
