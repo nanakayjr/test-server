@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.7
+
+- Changed PostgreSQL and Cloudflare integration errors from HTTP `502` to `422` so Cloudflare's edge proxy no longer replaces JSON error details with a generic `502 Bad Gateway` HTML page.
+- Added `PGCONNECT_TIMEOUT=5` and explicit `ENOENT` handling for `psql`.
+
 ## 0.2.6
 
 - **Deploy/Build Safety:** `Pull & Rebuild` and `Run Build` now stop a running/crash-looping server before pulling or running `npm ci` so `node_modules` is never modified out from under a live process.

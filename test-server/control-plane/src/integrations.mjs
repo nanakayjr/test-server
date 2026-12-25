@@ -15,10 +15,13 @@ const CF_API = 'https://api.cloudflare.com/client/v4';
 function defaultExecPsql({ host, port, adminUser, adminPassword, sql }) {
   return new Promise((resolve, reject) => {
     const args = ['-h', host, '-p', String(port), '-U', adminUser, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-tAq', '-c', sql];
-    execFile('psql', args, { env: { ...process.env, PGPASSWORD: adminPassword }, timeout: 15000 }, (err, stdout, stderr) => {
+    const env = { ...process.env, PGPASSWORD: adminPassword, PGCONNECT_TIMEOUT: '5' };
+    execFile('psql', args, { env, timeout: 15000 }, (err, stdout, stderr) => {
       if (err) {
-        const msg = (stderr || err.message || '').trim();
-        reject(new HttpError(502, `PostgreSQL error: ${msg}`));
+        const msg = err.code === 'ENOENT'
+          ? 'psql client not found in container — rebuild the Test Server add-on.'
+          : (stderr || err.message || '').trim();
+        reject(new HttpError(422, `PostgreSQL error: ${msg}`));
         return;
       }
       resolve(stdout.trim());
@@ -199,7 +202,7 @@ export class IntegrationsManager {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.success === false) {
       const msg = data.errors?.map((e) => e.message).join('; ') || `Cloudflare HTTP ${res.status}`;
-      throw new HttpError(502, `Cloudflare API error: ${msg}`);
+      throw new HttpError(422, `Cloudflare API error: ${msg}`);
     }
     return data.result;
   }
