@@ -10,27 +10,41 @@ Each test server should use its **own dedicated database** (for example, `app_1_
 
 ### Option A — Fresh PostgreSQL Install on HAOS
 1. Open **Home Assistant → Settings → Add-ons → Add-on Store**.
-2. Add a PostgreSQL add-on repository if not already installed (for example, **TimescaleDB / PostgreSQL**, slug `a0d7b954_timescaledb`).
-3. Install the **PostgreSQL** add-on.
-4. Open the PostgreSQL add-on's **Configuration** tab and define your databases, logins, and rights:
-   ```yaml
-   databases:
-     - app_1_dev
-     - app_2_dev
-   logins:
-     - username: app_1
-       password: "CHANGE_TO_STRONG_PASSWORD"
-     - username: app_2
-       password: "CHANGE_TO_STRONG_PASSWORD"
-   rights:
-     - username: app_1
-       database: app_1_dev
-     - username: app_2
-       database: app_2_dev
-   ```
-5. Enable **Start on boot** and **Watchdog**, then click **Start**.
-6. Open the PostgreSQL add-on's **Info** tab and note its **Hostname** (for example, `a0d7b954-timescaledb`).
-7. In `Test Server`, set each server's `DATABASE_URL` environment variable (marked as **Secret**):
+2. Install a PostgreSQL add-on (either a **pinned version** like `PostgreSQL 15` / `TimescaleDB`, or `Postgres latest`).
+   > **Version tip:** Prefer a **pinned major version** (e.g., PostgreSQL 15/16/17) over `latest`, or turn **Auto-update** off on `Postgres latest` so a future major-version bump does not break your existing data directory.
+3. Configure databases & users depending on which add-on you installed:
+   - **If your add-on has `databases:` / `logins:` / `rights:` in Configuration (e.g., TimescaleDB):**
+     ```yaml
+     databases:
+       - app_1_dev
+       - app_2_dev
+     logins:
+       - username: app_1
+         password: "CHANGE_TO_STRONG_PASSWORD"
+       - username: app_2
+         password: "CHANGE_TO_STRONG_PASSWORD"
+     rights:
+       - username: app_1
+         database: app_1_dev
+       - username: app_2
+         database: app_2_dev
+     ```
+   - **If your add-on only has `env_vars` and `POSTGRES_PASSWORD` (e.g., `Postgres latest`):**
+     1. Set a strong `POSTGRES_PASSWORD`, enable **Start on boot**, and click **Start**.
+     2. Note the add-on's **Hostname** from its **Info** tab (e.g., `db21ed7f-postgres-latest`).
+     3. Connect once via `psql` from the HAOS Terminal add-on (run `apk add postgresql-client` if needed):
+        ```bash
+        psql "postgres://postgres:<POSTGRES_PASSWORD>@<postgres-addon-hostname>:5432/postgres"
+        ```
+        *(Or connect from your laptop with DBeaver/pgAdmin if you temporarily map port `5432` under **Network**.)*
+     4. Create a dedicated role and database for each test server:
+        ```sql
+        CREATE ROLE app_1 WITH LOGIN PASSWORD 'CHANGE_TO_STRONG_PASSWORD';
+        CREATE DATABASE app_1_dev OWNER app_1;
+        ```
+4. Enable **Start on boot** and **Watchdog**, then verify the add-on is running.
+5. Open the PostgreSQL add-on's **Info** tab and note its **Hostname** (for example, `a0d7b954-timescaledb` or `db21ed7f-postgres-latest`).
+6. In `Test Server`, set each server's `DATABASE_URL` environment variable (marked as **Secret**):
    ```text
    postgres://app_1:CHANGE_TO_STRONG_PASSWORD@<postgres-addon-hostname>:5432/app_1_dev
    ```
