@@ -6,7 +6,7 @@
 
 ## 1. Setting Up PostgreSQL on HAOS
 
-Each test server should use its **own dedicated database** (for example, `ampion_dev`, `app2_dev`) so schemas, migrations, and test resets never collide with Home Assistant or other test servers.
+Each test server should use its **own dedicated database** (for example, `app_1_dev`, `app2_dev`) so schemas, migrations, and test resets never collide with Home Assistant or other test servers.
 
 ### Option A — Fresh PostgreSQL Install on HAOS
 1. Open **Home Assistant → Settings → Add-ons → Add-on Store**.
@@ -51,17 +51,17 @@ If you already run PostgreSQL on HAOS (for Home Assistant's recorder or another 
    - Save and restart the PostgreSQL add-on.
 2. **Or via `psql` (zero-restart, works with any Postgres add-on or external Postgres):**
    ```sql
-   CREATE ROLE ampion WITH LOGIN PASSWORD 'CHANGE_TO_STRONG_PASSWORD';
-   CREATE DATABASE ampion_dev OWNER ampion;
+   CREATE ROLE app_1 WITH LOGIN PASSWORD 'CHANGE_TO_STRONG_PASSWORD';
+   CREATE DATABASE app_1_dev OWNER app_1;
    ```
 3. Copy your existing PostgreSQL add-on's **Hostname** from its **Info** tab and set `DATABASE_URL` in `Test Server`:
    ```text
-   postgres://ampion:CHANGE_TO_STRONG_PASSWORD@<existing-postgres-hostname>:5432/ampion_dev
+   postgres://app_1:CHANGE_TO_STRONG_PASSWORD@<existing-postgres-hostname>:5432/app_1_dev
    ```
 4. **Safety Checklist:**
    - Never point a test server at the `homeassistant` database.
    - Use least-privilege per-app roles (no `SUPERUSER` needed for normal migrations).
-   - Keep separate databases for live staging data (`ampion_dev`) vs. automated test suites (`ampion_test`).
+   - Keep separate databases for live staging data (`app_1_dev`) vs. automated test suites (`app_1_test`).
 
 ---
 
@@ -120,7 +120,7 @@ If you already run Cloudflared on HAOS, **do not install a second Cloudflared ad
 
 | Server | Runtime | Port | PostgreSQL DB | Cloudflared Hostname(s) |
 | --- | --- | --- | --- | --- |
-| **Ampion Pilot** | Node.js 22 | `3001` (+ TCP `7001`) | `ampion_dev` | `app-test.intellicasa.site`, `api-test.intellicasa.site` |
+| **app_1 Pilot** | Node.js 22 | `3001` (+ TCP `7001`) | `app_1_dev` | `app-test.intellicasa.site`, `api-test.intellicasa.site` |
 | **Billing Sandbox** | Python 3.12 | `3002` | `billing_dev` | `billing-test.intellicasa.site` |
 | **Marketing Preview** | Static SPA | `3003` | *(none)* | `preview.intellicasa.site` |
 
