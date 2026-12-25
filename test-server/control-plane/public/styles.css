@@ -137,13 +137,14 @@ body {
 .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); }
 .form-grid label.full { grid-column: 1 / -1; }
 .form-grid label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
-input, select {
+input, select, textarea {
   background: var(--panel-alt);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 7px 10px;
   font-size: 0.88rem;
+  font-family: inherit;
 }
 
 .modal {

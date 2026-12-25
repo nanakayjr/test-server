@@ -232,8 +232,10 @@ function renderDetail(id) {
           </select>
         </label>
         <label>Git Branch <input name="branch" value="${esc(s.source?.branch || 'main')}" /></label>
-        <label class="full">Git Repo URL <input name="repoUrl" value="${esc(s.source?.repoUrl || '')}" /></label>
-        <label class="full">Deploy Token (optional, masked if set) <input name="deployToken" value="${esc(s.source?.deployToken || '')}" /></label>
+        <label class="full">Git Repo URL (HTTPS or SSH) <input name="repoUrl" value="${esc(s.source?.repoUrl || '')}" /></label>
+        <label class="full">Private Git Token (PAT / user:token) or SSH Private Key (masked if set)
+          <textarea name="deployToken" rows="2" placeholder="Leave as ******** to keep existing token/key">${esc(s.source?.deployToken || '')}</textarea>
+        </label>
         <label>HTTP Port <input name="port" type="number" value="${s.port}" required /></label>
         <label>Extra TCP Ports (comma-separated) <input name="extraTcpPorts" value="${esc((s.extraTcpPorts || []).join(','))}" /></label>
         <label>Working Dir <input name="workingDir" value="${esc(s.workingDir || '.')}" /></label>
@@ -587,6 +589,7 @@ $('#form-new-server').onsubmit = async (e) => {
       type: fd.get('sourceType'),
       repoUrl: fd.get('repoUrl'),
       branch: fd.get('branch') || 'main',
+      deployToken: fd.get('deployToken') || '',
     },
     port: fd.get('port') ? Number(fd.get('port')) : undefined,
     workingDir: fd.get('workingDir') || '.',

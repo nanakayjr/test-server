@@ -74,8 +74,11 @@
             <option value="share">HA Share (/share/test-server/&lt;id&gt;)</option>
           </select>
         </label>
-        <label class="full">Git Repo URL (for Git source)
-          <input name="repoUrl" placeholder="https://github.com/user/repo.git" />
+        <label class="full">Git Repo URL (HTTPS or git@... SSH)
+          <input name="repoUrl" placeholder="https://github.com/user/private-repo.git" />
+        </label>
+        <label class="full">Private Git Token (PAT / user:token) or SSH Private Key (optional, encrypted)
+          <textarea name="deployToken" rows="2" placeholder="github_pat_... or oauth2:glpat-... or -----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
         </label>
         <label>Branch
           <input name="branch" value="main" />

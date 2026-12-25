@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { prepareGitAuth } from '../src/deployer.mjs';
 import { bootstrap } from '../src/index.mjs';
 
 async function waitForStatus(baseUrl, id, expected, timeoutMs = 8000) {
@@ -461,5 +462,39 @@ test('integrations: encrypted settings, Postgres auto-provisioning, and Cloudfla
     app.server.closeAllConnections?.();
     await new Promise((r) => app.server.close(r));
     try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+  }
+});
+
+test('private Git auth: GitHub PAT, GitLab user:token, and ephemeral SSH deploy key cleanup', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-server-git-'));
+  try {
+    // 1. GitHub PAT -> x-access-token:<pat>
+    const gh = prepareGitAuth({}, 'https://github.com/org/private.git', 'github_pat_abc123', dataDir);
+    assert.equal(gh.env.GIT_CONFIG_COUNT, '1');
+    assert.equal(gh.env.GIT_CONFIG_KEY_0, 'http.extraheader');
+    assert.equal(
+      gh.env.GIT_CONFIG_VALUE_0,
+      `AUTHORIZATION: basic ${Buffer.from('x-access-token:github_pat_abc123').toString('base64')}`,
+    );
+    gh.cleanup();
+
+    // 2. GitLab / Bitbucket user:token -> preserved verbatim
+    const gl = prepareGitAuth({}, 'https://gitlab.com/org/private.git', 'oauth2:glpat-xyz', dataDir);
+    assert.equal(
+      gl.env.GIT_CONFIG_VALUE_0,
+      `AUTHORIZATION: basic ${Buffer.from('oauth2:glpat-xyz').toString('base64')}`,
+    );
+    gl.cleanup();
+
+    // 3. SSH deploy key -> creates 0600 temp key, sets GIT_SSH_COMMAND, deletes on cleanup
+    const fakeKey = '-----BEGIN OPENSSH PRIVATE KEY-----\nTESTKEYDATA\n-----END OPENSSH PRIVATE KEY-----';
+    const ssh = prepareGitAuth({}, 'git@github.com:org/private.git', fakeKey, dataDir);
+    assert.ok(ssh.env.GIT_SSH_COMMAND.includes('-o IdentitiesOnly=yes'));
+    const match = ssh.env.GIT_SSH_COMMAND.match(/-i "([^"]+)"/);
+    assert.ok(match && fs.existsSync(match[1]));
+    ssh.cleanup();
+    assert.equal(fs.existsSync(match[1]), false);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

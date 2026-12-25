@@ -4,7 +4,35 @@
 
 ---
 
-## 1. Setting Up PostgreSQL on HAOS
+## Quick Start — 1-Click Config Flow (Recommended)
+
+You do **not** need to run `psql` or edit Cloudflare routes manually for every server:
+
+1. Open **Test Server** in the Home Assistant sidebar → go to the **Settings (Postgres & Cloudflare)** tab once:
+   - **PostgreSQL Admin Connection:** Enter your Postgres add-on **Hostname** (from its Info tab, e.g., `db21ed7f-postgres-latest`) and `POSTGRES_PASSWORD`.
+   - **Cloudflare Tunnel API (optional):** Enter your **Account ID**, **Tunnel ID**, **Zone ID**, and a scoped **API Token** (`Account → Cloudflare Tunnel: Edit` + `Zone → DNS: Edit`).
+   - Click **Save Integration Settings** (credentials are encrypted at rest in `/data/secrets.enc`).
+2. Click **+ New Server**, fill in your repo (public or private), optional **Auto-Provision Postgres DB** name (e.g., `app_1_dev`), and optional **Domains / Subdomains** (e.g., `app-test.yourdomain.site`).
+   - `test-server` automatically creates the Postgres role + database, writes the encrypted `DATABASE_URL` secret to that server, and syncs the Cloudflare Tunnel route + proxied DNS CNAME.
+
+---
+
+## Deploying from Private Git Repositories
+
+`test-server` supports private GitHub, GitLab, Bitbucket, and self-hosted Git repositories without writing credentials into `.git/config`:
+
+- **GitHub (Recommended — Fine-Grained Personal Access Token):**
+  1. Create a Fine-Grained PAT scoped to **Contents: Read-only** for the target repository.
+  2. In `+ New Server` (or Server Detail), set **Git Repo URL** to `https://github.com/<owner>/<repo>.git` and paste the token into **Private Git Token / SSH Key**.
+- **GitLab / Bitbucket / Gitea (HTTPS):**
+  - Paste `oauth2:<gitlab_token>` (GitLab) or `<username>:<app_password>` (Bitbucket) into **Private Git Token / SSH Key**.
+- **SSH Deploy Key (Any Git Host):**
+  - Set **Git Repo URL** to `git@github.com:<owner>/<repo>.git` (or `ssh://...`) and paste the full PEM/OpenSSH private key (`-----BEGIN OPENSSH PRIVATE KEY----- ...`) into **Private Git Token / SSH Key**.
+  - The key is stored encrypted in `/data/secrets.enc`, materialized to a `0600` temp file only during `git clone`/`git fetch`, and deleted immediately afterward.
+
+---
+
+## 1. Setting Up PostgreSQL on HAOS (Manual Reference)
 
 Each test server should use its **own dedicated database** (for example, `app_1_dev`, `app2_dev`) so schemas, migrations, and test resets never collide with Home Assistant or other test servers.
 

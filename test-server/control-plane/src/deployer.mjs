@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError, resolveSafeSubdir, serverWorkspace } from './config.mjs';
@@ -40,15 +41,34 @@ function runExec(cmd, args, { cwd, env, log, shell = false, ids = null }) {
   });
 }
 
-function gitAuthEnv(baseEnv, repoUrl, deployToken) {
+export function prepareGitAuth(baseEnv, repoUrl, deployToken, dataDir, ids = null) {
   const env = { ...baseEnv, GIT_TERMINAL_PROMPT: '0' };
-  if (deployToken && repoUrl.startsWith('https://')) {
-    const basic = Buffer.from(`x-access-token:${deployToken}`, 'utf8').toString('base64');
+  let cleanup = () => {};
+  const token = String(deployToken || '').trim();
+  if (!token) return { env, cleanup };
+
+  if (token.startsWith('-----BEGIN ') && (repoUrl.startsWith('ssh://') || repoUrl.startsWith('git@'))) {
+    const keyFile = path.join(dataDir, `.git-key-${crypto.randomBytes(8).toString('hex')}`);
+    const knownHosts = path.join(dataDir, 'known_hosts');
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(keyFile, token.endsWith('\n') ? token : `${token}\n`, { mode: 0o600 });
+    try { fs.chmodSync(keyFile, 0o600); } catch {}
+    chownIfRoot(ids, keyFile);
+    env.GIT_SSH_COMMAND = `ssh -i "${keyFile}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="${knownHosts}"`;
+    cleanup = () => {
+      try { fs.rmSync(keyFile, { force: true }); } catch {}
+    };
+    return { env, cleanup };
+  }
+
+  if (repoUrl.startsWith('https://') || repoUrl.startsWith('http://')) {
+    const creds = token.includes(':') ? token : `x-access-token:${token}`;
+    const basic = Buffer.from(creds, 'utf8').toString('base64');
     env.GIT_CONFIG_COUNT = '1';
     env.GIT_CONFIG_KEY_0 = 'http.extraheader';
     env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${basic}`;
   }
-  return env;
+  return { env, cleanup };
 }
 
 function assertSafeArchivePath(entryPath) {
@@ -108,24 +128,28 @@ export async function deploySource(config, store, logs, server) {
     const token = store.getDeployToken(server.id);
     const repoUrl = server.source.repoUrl;
     const branch = server.source.branch || 'main';
-    const env = gitAuthEnv(process.env, repoUrl, token);
+    const { env, cleanup } = prepareGitAuth(process.env, repoUrl, token, config.dataDir, ids);
 
-    if (fs.existsSync(path.join(repoDir, '.git'))) {
-      log('build', `Pulling branch ${branch}...`);
-      await runExec('git', ['remote', 'set-url', 'origin', '--', repoUrl], { cwd: repoDir, env, log, ids });
-      await runExec('git', ['fetch', '--depth', '1', 'origin', '--', branch], { cwd: repoDir, env, log, ids });
-      await runExec('git', ['reset', '--hard', `origin/${branch}`], { cwd: repoDir, env, log, ids });
-    } else {
-      fs.rmSync(repoDir, { recursive: true, force: true });
-      log('build', `Cloning ${repoUrl} (${branch})...`);
-      await runExec('git', ['clone', '--depth', '1', '--branch', branch, '--', repoUrl, repoDir], {
-        cwd: root,
-        env,
-        log,
-        ids,
-      });
+    try {
+      if (fs.existsSync(path.join(repoDir, '.git'))) {
+        log('build', `Pulling branch ${branch}...`);
+        await runExec('git', ['remote', 'set-url', 'origin', '--', repoUrl], { cwd: repoDir, env, log, ids });
+        await runExec('git', ['fetch', '--depth', '1', 'origin', '--', branch], { cwd: repoDir, env, log, ids });
+        await runExec('git', ['reset', '--hard', `origin/${branch}`], { cwd: repoDir, env, log, ids });
+      } else {
+        fs.rmSync(repoDir, { recursive: true, force: true });
+        log('build', `Cloning ${repoUrl} (${branch})...`);
+        await runExec('git', ['clone', '--depth', '1', '--branch', branch, '--', repoUrl, repoDir], {
+          cwd: root,
+          env,
+          log,
+          ids,
+        });
+      }
+      log('build', 'Git deploy complete.');
+    } finally {
+      cleanup();
     }
-    log('build', 'Git deploy complete.');
     return;
   }
 
