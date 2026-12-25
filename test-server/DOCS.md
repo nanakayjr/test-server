@@ -15,24 +15,24 @@ Each test server should use its **own dedicated database** (for example, `ampion
 4. Open the PostgreSQL add-on's **Configuration** tab and define your databases, logins, and rights:
    ```yaml
    databases:
-     - ampion_dev
-     - app2_dev
+     - app_1_dev
+     - app_2_dev
    logins:
-     - username: ampion
+     - username: app_1
        password: "CHANGE_TO_STRONG_PASSWORD"
-     - username: app2
+     - username: app_2
        password: "CHANGE_TO_STRONG_PASSWORD"
    rights:
-     - username: ampion
-       database: ampion_dev
-     - username: app2
-       database: app2_dev
+     - username: app_1
+       database: app_1_dev
+     - username: app_2
+       database: app_2_dev
    ```
 5. Enable **Start on boot** and **Watchdog**, then click **Start**.
 6. Open the PostgreSQL add-on's **Info** tab and note its **Hostname** (for example, `a0d7b954-timescaledb`).
 7. In `Test Server`, set each server's `DATABASE_URL` environment variable (marked as **Secret**):
    ```text
-   postgres://ampion:CHANGE_TO_STRONG_PASSWORD@<postgres-addon-hostname>:5432/ampion_dev
+   postgres://app_1:CHANGE_TO_STRONG_PASSWORD@<postgres-addon-hostname>:5432/app_1_dev
    ```
    > Containers on HAOS communicate over the internal Docker network using the add-on's **Hostname**. Do **not** expose port `5432` to the internet.
 
@@ -45,8 +45,8 @@ If you already run PostgreSQL on HAOS (for Home Assistant's recorder or another 
      ```yaml
      databases:
        - homeassistant      # existing — keep untouched
-       - ampion_dev         # new server #1
-       - second_app_dev     # new server #2
+       - app_1_dev         # new server #1
+       - app_2_dev     # new server #2
      ```
    - Save and restart the PostgreSQL add-on.
 2. **Or via `psql` (zero-restart, works with any Postgres add-on or external Postgres):**
