@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError, serverWorkspace } from './config.mjs';
-import { deploySource, extractArchive, runBuildSteps } from './deployer.mjs';
+import { deploySource, extractArchiveFile, runBuildSteps } from './deployer.mjs';
 import { getSystemTelemetry } from './telemetry.mjs';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -34,6 +34,38 @@ function readBody(req, maxBytes) {
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
+  });
+}
+
+function streamBodyToFile(req, destPath, maxBytes) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    let settled = false;
+    const out = fs.createWriteStream(destPath);
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      out.destroy();
+      try { fs.rmSync(destPath, { force: true }); } catch {}
+      reject(err);
+    };
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        fail(new HttpError(413, 'Payload too large (max 100 MB).'));
+      }
+    });
+    req.on('aborted', () => fail(new HttpError(499, 'Upload aborted by client.')));
+    req.on('error', fail);
+    out.on('error', fail);
+    out.on('finish', () => {
+      if (!settled) {
+        settled = true;
+        resolve(total);
+      }
+    });
+    req.pipe(out);
   });
 }
 
@@ -178,10 +210,17 @@ export function createControlPlaneServer({ config, store, logs, supervisor, inte
         if (sub === 'upload' && method === 'POST') {
           const server = store.getRaw(id);
           const filename = url.searchParams.get('filename') || 'upload.tar.gz';
-          const buf = await readBody(req, MAX_UPLOAD_BYTES);
+          const lower = filename.toLowerCase();
+          if (!lower.endsWith('.zip') && !lower.endsWith('.tar.gz') && !lower.endsWith('.tgz')) {
+            throw new HttpError(400, 'Only .zip, .tar.gz, and .tgz archives are supported.');
+          }
+          const { root } = serverWorkspace(config, id);
+          fs.mkdirSync(root, { recursive: true });
+          const tmpArchive = path.join(root, lower.endsWith('.zip') ? `upload-${Date.now()}.zip` : `upload-${Date.now()}.tar.gz`);
+          await streamBodyToFile(req, tmpArchive, MAX_UPLOAD_BYTES);
           await supervisor.stop(id);
-          const { fileCount } = await extractArchive(config, logs, server, buf, filename);
-          sendJson(res, 200, { ok: true, bytes: buf.length, fileCount });
+          const { fileCount, bytes } = await extractArchiveFile(config, logs, server, tmpArchive, filename);
+          sendJson(res, 200, { ok: true, bytes, fileCount });
           return;
         }
         if (sub === 'provision-db' && method === 'POST') {

@@ -1,8 +1,11 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { HttpError, resolveSafeSubdir, serverWorkspace } from './config.mjs';
+
+const execFileAsync = promisify(execFile);
 
 function resolveAppUserIds(appUser) {
   if (!appUser || process.platform !== 'linux' || !process.getuid || process.getuid() !== 0) {
@@ -85,11 +88,11 @@ function assertSafeArchivePath(entryPath) {
   }
 }
 
-function validateArchiveEntries(archivePath, isZip) {
-  const execOpts = { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 };
+async function validateArchiveEntries(archivePath, isZip) {
+  const execOpts = { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, timeout: 30000 };
   try {
     if (isZip && process.platform !== 'win32') {
-      const listing = execFileSync('unzip', ['-Z', '-l', archivePath], execOpts);
+      const { stdout: listing } = await execFileAsync('unzip', ['-Z', '-l', archivePath], execOpts);
       for (const line of listing.split('\n')) {
         const m = line.match(/^([l\-drwxstST]{10})\s+.*\s+(\S+)$/);
         if (m) {
@@ -99,14 +102,14 @@ function validateArchiveEntries(archivePath, isZip) {
           assertSafeArchivePath(m[2]);
         }
       }
-      const names = execFileSync('unzip', ['-Z1', archivePath], execOpts);
+      const { stdout: names } = await execFileAsync('unzip', ['-Z1', archivePath], execOpts);
       for (const name of names.split(/\r?\n/)) {
         if (name.trim()) assertSafeArchivePath(name.trim());
       }
       return;
     }
 
-    const listing = execFileSync('tar', ['-tvf', archivePath], execOpts);
+    const { stdout: listing } = await execFileAsync('tar', ['-tvf', archivePath], execOpts);
     for (const line of listing.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
@@ -115,7 +118,7 @@ function validateArchiveEntries(archivePath, isZip) {
         throw new HttpError(400, 'Archive contains disallowed symlink or special file entry.');
       }
     }
-    const names = execFileSync('tar', ['-tf', archivePath], execOpts);
+    const { stdout: names } = await execFileAsync('tar', ['-tf', archivePath], execOpts);
     for (const name of names.split(/\r?\n/)) {
       if (name.trim()) assertSafeArchivePath(name.trim());
     }
@@ -177,7 +180,7 @@ export async function deploySource(config, store, logs, server) {
   throw new HttpError(400, 'Archive source requires uploading a .zip or .tar.gz file via /upload.');
 }
 
-export async function extractArchive(config, logs, server, archiveBuffer, filename) {
+export async function extractArchiveFile(config, logs, server, archivePath, filename) {
   const { root, repoDir } = serverWorkspace(config, server.id);
   fs.mkdirSync(root, { recursive: true });
   const ids = resolveAppUserIds(config.appUser);
@@ -187,24 +190,23 @@ export async function extractArchive(config, logs, server, archiveBuffer, filena
   if (!isTarGz && !isZip) {
     throw new HttpError(400, 'Only .zip, .tar.gz, and .tgz archives are supported.');
   }
-  if (!archiveBuffer || archiveBuffer.length === 0) {
+  const stat = fs.existsSync(archivePath) ? fs.statSync(archivePath) : null;
+  if (!stat || stat.size === 0) {
     throw new HttpError(400, 'Uploaded archive is empty.');
   }
 
-  const tmpArchive = path.join(root, isZip ? 'upload.zip' : 'upload.tar.gz');
-  fs.writeFileSync(tmpArchive, archiveBuffer);
-
   const log = (stream, msg) => logs.append(server.id, stream, msg);
   try {
-    validateArchiveEntries(tmpArchive, isZip);
+    log('build', `Validating ${filename} (${(stat.size / (1024 * 1024)).toFixed(2)} MB)...`);
+    await validateArchiveEntries(archivePath, isZip);
     fs.rmSync(repoDir, { recursive: true, force: true });
     fs.mkdirSync(repoDir, { recursive: true });
     chownIfRoot(ids, root);
 
     if (isZip && process.platform !== 'win32') {
-      await runExec('unzip', ['-o', tmpArchive, '-d', repoDir], { cwd: root, env: process.env, log, ids });
+      await runExec('unzip', ['-q', '-o', archivePath, '-d', repoDir], { cwd: root, env: process.env, log, ids });
     } else {
-      await runExec('tar', ['-xf', tmpArchive, '-C', repoDir], { cwd: root, env: process.env, log, ids });
+      await runExec('tar', ['-xf', archivePath, '-C', repoDir], { cwd: root, env: process.env, log, ids });
     }
 
     const entries = fs.readdirSync(repoDir).filter((n) => n !== '__MACOSX');
@@ -219,7 +221,6 @@ export async function extractArchive(config, logs, server, archiveBuffer, filena
         log('build', `Unwrapped top-level folder "${entries[0]}/" into workspace root.`);
       }
     }
-    log('build', `Extracted ${filename} into workspace.`);
     const countFiles = (dir) => {
       let n = 0;
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -228,9 +229,11 @@ export async function extractArchive(config, logs, server, archiveBuffer, filena
       }
       return n;
     };
-    return { fileCount: countFiles(repoDir) };
+    const fileCount = countFiles(repoDir);
+    log('build', `Extracted ${filename} (${fileCount} files) into workspace.`);
+    return { fileCount, bytes: stat.size };
   } finally {
-    fs.rmSync(tmpArchive, { force: true });
+    fs.rmSync(archivePath, { force: true });
   }
 }
 

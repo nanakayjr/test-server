@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.11
+
+- **Upload Pipeline Performance & Hang Fixes:**
+  - Streamed archive uploads directly to disk instead of buffering up to 100 MB in RAM (and handled client aborts cleanly).
+  - Switched `unzip` to quiet mode (`unzip -q -o`) and made archive validation async (`execFile` with 30s timeout) so extracting thousands of files no longer floods `stdout`/SSE logs or blocks the Pi 4 event loop.
+  - Throttled Live Logs DOM rendering via `requestAnimationFrame` so high-volume build/extract output never freezes the browser tab.
+  - Added a 3-minute XHR upload timeout with a clear error message.
+
 ## 0.2.10
 
 - **Live Upload Progress & Completion Status:** Added a real-time progress bar (`XMLHttpRequest` upload progress), `Extracting on server...` state, and a persistent green `✓ Complete: <file> extracted (X MB, N files) at HH:MM:SS` (or red error) banner directly inside the **Upload Archive** card.

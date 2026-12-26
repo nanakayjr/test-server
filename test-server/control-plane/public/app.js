@@ -320,6 +320,7 @@ function renderDetail(id) {
       const result = await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', `./api/servers/${encodeURIComponent(id)}/upload?filename=${encodeURIComponent(file.name)}`);
+        xhr.timeout = 180000;
         xhr.setRequestHeader('content-type', 'application/octet-stream');
         xhr.upload.onprogress = (ev) => {
           if (ev.lengthComputable) {
@@ -339,6 +340,7 @@ function renderDetail(id) {
             reject(new Error(`${data.error || `HTTP ${xhr.status}`}${hint}`));
           }
         };
+        xhr.ontimeout = () => reject(new Error('Upload timed out after 3 minutes. Exclude .venv/node_modules or use /share/test-server/<id>.'));
         xhr.onerror = () => reject(new Error('Network error during upload.'));
         xhr.send(file);
       });
@@ -418,6 +420,16 @@ function envRowHtml(k, v, secret) {
   </div>`;
 }
 
+let logRenderPending = false;
+function scheduleLogRender() {
+  if (logRenderPending) return;
+  logRenderPending = true;
+  requestAnimationFrame(() => {
+    logRenderPending = false;
+    renderLogs();
+  });
+}
+
 function startLogStream(id) {
   closeLogStream();
   state.logLines = [];
@@ -428,7 +440,7 @@ function startLogStream(id) {
     const entry = JSON.parse(ev.data);
     state.logLines.push(entry);
     if (state.logLines.length > 500) state.logLines.shift();
-    renderLogs();
+    scheduleLogRender();
   };
 }
 
