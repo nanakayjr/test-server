@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.12
+
+- **Complete Delete Option:** Deleting a server now opens a confirmation dialog with opt-in checkboxes (plus a **Select All (Complete Delete)** button) to also drop its provisioned PostgreSQL database & role, remove its Cloudflare Tunnel ingress routes & matching DNS CNAME records, delete its `/share/test-server/<id>` folder, and clear in-memory supervisor/log state.
+
 ## 0.2.11
 
 - **Upload Pipeline Performance & Hang Fixes:**

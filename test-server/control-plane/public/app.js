@@ -616,10 +616,8 @@ document.addEventListener('click', async (e) => {
     const { act, id } = actBtn.dataset;
     try {
       if (act === 'delete') {
-        if (!confirm(`Delete server "${id}" and its workspace?`)) return;
-        await api(`/servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        toast(`Deleted ${id}`);
-        setView('dashboard');
+        openDeleteModal(id);
+        return;
       } else {
         await api(`/servers/${encodeURIComponent(id)}/${act}`, { method: 'POST' });
         toast(`${act} succeeded for ${id}`);
@@ -630,6 +628,64 @@ document.addEventListener('click', async (e) => {
     }
   }
 });
+
+// Delete modal handlers
+const deleteModal = $('#modal-delete');
+let pendingDeleteId = null;
+function openDeleteModal(id) {
+  const s = state.servers.find((x) => x.id === id);
+  if (!s) return;
+  pendingDeleteId = id;
+  $('#delete-modal-title').textContent = `Delete "${s.name}" (${id})`;
+  const dbCb = $('#del-opt-db');
+  const cfCb = $('#del-opt-cf');
+  const shareCb = $('#del-opt-share');
+  const hasDb = Boolean(s.dbName && state.integrations.postgres?.configured);
+  const hasCf = Boolean(s.domains?.length && state.integrations.cloudflare?.configured);
+  dbCb.checked = false;
+  dbCb.disabled = !hasDb;
+  $('#del-opt-db-label').textContent = s.dbName
+    ? `Drop PostgreSQL DB "${s.dbName}" & role "${s.dbRole || s.dbName.replace(/_dev$/, '')}"${hasDb ? '' : ' (configure Postgres in Settings first)'}`
+    : 'Drop PostgreSQL database & role (none provisioned on this server)';
+  cfCb.checked = false;
+  cfCb.disabled = !hasCf;
+  $('#del-opt-cf-label').textContent = s.domains?.length
+    ? `Remove Cloudflare Tunnel routes & DNS CNAMEs (${s.domains.join(', ')})${hasCf ? '' : ' (configure Cloudflare in Settings first)'}`
+    : 'Remove Cloudflare Tunnel routes & DNS CNAMEs (no domains configured)';
+  shareCb.checked = false;
+  $('#del-opt-share-label').textContent = `Delete HA Share folder (/share/test-server/${id})`;
+  deleteModal.showModal();
+}
+$('#btn-close-delete').onclick = () => deleteModal.close();
+$('#btn-select-complete-delete').onclick = () => {
+  for (const el of [$('#del-opt-db'), $('#del-opt-cf'), $('#del-opt-share')]) {
+    if (!el.disabled) el.checked = true;
+  }
+};
+$('#btn-confirm-delete').onclick = async () => {
+  if (!pendingDeleteId) return;
+  const id = pendingDeleteId;
+  const params = new URLSearchParams();
+  if ($('#del-opt-db').checked) params.set('dropDb', '1');
+  if ($('#del-opt-cf').checked) params.set('removeCloudflare', '1');
+  if ($('#del-opt-share').checked) params.set('cleanShare', '1');
+  const btn = $('#btn-confirm-delete');
+  btn.disabled = true;
+  btn.textContent = 'Deleting...';
+  try {
+    const qs = params.toString();
+    await api(`/servers/${encodeURIComponent(id)}${qs ? `?${qs}` : ''}`, { method: 'DELETE' });
+    deleteModal.close();
+    toast(`Deleted ${id}${qs ? ' (complete cleanup)' : ''}`);
+    setView('dashboard');
+    await refresh();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Delete Permanently';
+  }
+};
 
 // Create modal handlers
 const modal = $('#modal-new');

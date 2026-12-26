@@ -395,7 +395,15 @@ test('integrations: encrypted settings, Postgres auto-provisioning, and Cloudfla
       };
     }
     if (url.includes('/dns_records?')) {
-      return { ok: true, status: 200, json: async () => ({ success: true, result: [] }) };
+      const hasRec = cfCalls.some((c) => c.method === 'POST' && c.url.includes('/dns_records'));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          result: hasRec ? [{ id: 'dns-rec-1', content: 'tunn12345678.cfargotunnel.com' }] : [],
+        }),
+      };
     }
     return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'ok' } }) };
   };
@@ -503,6 +511,25 @@ test('integrations: encrypted settings, Postgres auto-provisioning, and Cloudfla
       content: 'tunn12345678.cfargotunnel.com',
       proxied: true,
     });
+
+    // 4. Complete Delete: drops Postgres DB + role, removes Cloudflare tunnel route + DNS CNAME, deletes workspace & secrets
+    const delRes = await fetch(`${baseUrl}/api/servers/app1?dropDb=1&removeCloudflare=1`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+    const delData = await delRes.json();
+    assert.equal(delData.deleted, 'app1');
+    assert.deepEqual(delData.cleanup.postgres, { droppedDb: 'app_1_dev', droppedRole: 'app_1' });
+    assert.deepEqual(delData.cleanup.cloudflare, { removedDomains: ['app1.example.com'], deletedDns: ['app1.example.com'] });
+    assert.ok(psqlCalls.some((c) => c.sql.includes('pg_terminate_backend')));
+    assert.ok(psqlCalls.some((c) => c.sql.includes('DROP DATABASE IF EXISTS "app_1_dev"')));
+    assert.ok(psqlCalls.some((c) => c.sql.includes('DROP ROLE IF EXISTS "app_1"')));
+    const delDns = cfCalls.find((c) => c.method === 'DELETE' && c.url.includes('/dns_records/dns-rec-1'));
+    assert.ok(delDns);
+    const lastTunnelPut = [...cfCalls].reverse().find((c) => c.method === 'PUT' && c.url.includes('/cfd_tunnel/'));
+    assert.deepEqual(lastTunnelPut.body.config.ingress, [
+      { hostname: 'ha.example.com', service: 'http://homeassistant:8123' },
+      { service: 'http_status:404' },
+    ]);
+    assert.deepEqual(app.secrets.getServerSecrets('app1'), {});
   } finally {
     await app.supervisor.stopAll();
     app.server.closeAllConnections?.();

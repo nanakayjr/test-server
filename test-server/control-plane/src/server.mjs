@@ -168,11 +168,27 @@ export function createControlPlaneServer({ config, store, logs, supervisor, inte
           return;
         }
         if (!sub && method === 'DELETE') {
-          await supervisor.stop(id);
+          const server = store.getRaw(id);
+          await supervisor.remove(id);
+          const cleanup = {};
+          if (url.searchParams.get('dropDb') === '1') {
+            cleanup.postgres = await integrations.dropPostgresDbAndRole(server);
+          }
+          if (url.searchParams.get('removeCloudflare') === '1') {
+            cleanup.cloudflare = await integrations.removeCloudflareDomains(server);
+          }
           const { root } = serverWorkspace(config, id);
           store.remove(id);
+          logs.deleteServer(id);
           fs.rmSync(root, { recursive: true, force: true });
-          sendJson(res, 200, { deleted: id });
+          if (url.searchParams.get('cleanShare') === '1') {
+            const sharePath = path.join(config.shareDir, id);
+            if (fs.existsSync(sharePath)) {
+              fs.rmSync(sharePath, { recursive: true, force: true });
+              cleanup.shareDeleted = true;
+            }
+          }
+          sendJson(res, 200, { deleted: id, cleanup });
           return;
         }
         if (sub === 'start' && method === 'POST') {

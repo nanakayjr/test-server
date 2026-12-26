@@ -330,6 +330,11 @@ export class ProcessSupervisor {
     return this.start(serverId);
   }
 
+  async remove(serverId) {
+    await this.stop(serverId);
+    this.states.delete(serverId);
+  }
+
   async stopAll() {
     const ids = [...this.states.keys()];
     await Promise.all(ids.map((id) => this.stop(id)));

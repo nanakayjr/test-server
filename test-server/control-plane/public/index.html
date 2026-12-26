@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Test Server — HAOS Multi-App Control Plane</title>
-  <link rel="stylesheet" href="./styles.css?v=0.2.11" />
+  <link rel="stylesheet" href="./styles.css?v=0.2.12" />
 </head>
 <body>
   <header class="topbar">
@@ -12,7 +12,7 @@
       <span class="dot"></span>
       <h1>Test Server</h1>
       <span class="tag" id="sys-hostname">...</span>
-      <span class="meta">v0.2.11</span>
+      <span class="meta">v0.2.12</span>
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-view="dashboard" type="button">Servers</button>
@@ -121,6 +121,30 @@
     </form>
   </dialog>
 
-  <script type="module" src="./app.js?v=0.2.11"></script>
+  <!-- Delete Server Modal -->
+  <dialog id="modal-delete" class="modal">
+    <div class="modal-head">
+      <h2 id="delete-modal-title">Delete Server</h2>
+      <button type="button" class="btn ghost" id="btn-close-delete">Cancel</button>
+    </div>
+    <p class="meta">This permanently stops the server, deletes its config, encrypted secrets, logs, and <code>/data/apps/&lt;id&gt;/</code> workspace.</p>
+    <div style="display:flex;flex-direction:column;gap:10px;margin:14px 0">
+      <label class="check" style="display:flex;align-items:center;gap:8px;font-size:.9rem">
+        <input type="checkbox" id="del-opt-db" /> <span id="del-opt-db-label">Also drop PostgreSQL database &amp; role</span>
+      </label>
+      <label class="check" style="display:flex;align-items:center;gap:8px;font-size:.9rem">
+        <input type="checkbox" id="del-opt-cf" /> <span id="del-opt-cf-label">Also remove Cloudflare Tunnel routes &amp; DNS CNAMEs</span>
+      </label>
+      <label class="check" style="display:flex;align-items:center;gap:8px;font-size:.9rem">
+        <input type="checkbox" id="del-opt-share" /> <span id="del-opt-share-label">Also delete HA Share folder</span>
+      </label>
+    </div>
+    <div class="modal-foot" style="gap:8px">
+      <button type="button" class="btn" id="btn-select-complete-delete">Select All (Complete Delete)</button>
+      <button type="button" class="btn danger" id="btn-confirm-delete">Delete Permanently</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="./app.js?v=0.2.12"></script>
 </body>
 </html>

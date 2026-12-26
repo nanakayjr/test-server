@@ -194,6 +194,7 @@ export function validateServerInput(input, existingServers, controlPort, current
     }
   }
   const dbName = String(input.dbName || '').trim();
+  const dbRole = String(input.dbRole || '').trim();
 
   return {
     id,
@@ -216,6 +217,7 @@ export function validateServerInput(input, existingServers, controlPort, current
     autoStart: Boolean(input.autoStart),
     memoryLimitMb,
     dbName,
+    dbRole,
     domains,
     env,
     secretKeys,

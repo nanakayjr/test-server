@@ -88,6 +88,11 @@ export class LogManager {
     }
   }
 
+  deleteServer(serverId) {
+    this.buffers.delete(serverId);
+    this.listeners.delete(serverId);
+  }
+
   subscribe(serverId, fn) {
     let subs = this.listeners.get(serverId);
     if (!subs) {

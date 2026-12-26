@@ -185,9 +185,36 @@ export class IntegrationsManager {
     const pub = this.store.getPublic(serverId);
     const nextEnv = { ...pub.env, DATABASE_URL: databaseUrl };
     const nextSecretKeys = [...new Set([...(pub.secretKeys || []), 'DATABASE_URL'])];
-    const updatedServer = this.store.update(serverId, { dbName: db, env: nextEnv, secretKeys: nextSecretKeys });
+    const updatedServer = this.store.update(serverId, { dbName: db, dbRole: role, env: nextEnv, secretKeys: nextSecretKeys });
 
     return { ok: true, dbName: db, roleName: role, server: updatedServer };
+  }
+
+  async dropPostgresDbAndRole(server) {
+    const db = String(server.dbName || '').trim().toLowerCase();
+    if (!db) return { skipped: true, reason: 'No database configured on server.' };
+    const pg = this.settings.postgres;
+    const sec = this.secrets.getServerSecrets(SECRET_BUCKET);
+    if (!pg.host || !sec.pgAdminPassword) {
+      throw new HttpError(400, 'PostgreSQL admin credentials are not configured in Settings.');
+    }
+    if (!PG_IDENT_RE.test(db) || RESERVED_DBS.has(db)) {
+      throw new HttpError(400, `Database "${db}" is invalid or reserved and cannot be dropped.`);
+    }
+    const role = String(server.dbRole || db.replace(/_dev$/, '') || db).trim().toLowerCase();
+    const adminUser = (pg.adminUser || 'postgres').toLowerCase();
+    const canDropRole = PG_IDENT_RE.test(role) && !RESERVED_DBS.has(role) && role !== adminUser;
+
+    const conn = { host: pg.host, port: pg.port || 5432, adminUser: pg.adminUser || 'postgres', adminPassword: sec.pgAdminPassword };
+    await this.execPsql({
+      ...conn,
+      sql: `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();`,
+    });
+    await this.execPsql({ ...conn, sql: `DROP DATABASE IF EXISTS "${db}";` });
+    if (canDropRole) {
+      await this.execPsql({ ...conn, sql: `DROP ROLE IF EXISTS "${role}";` });
+    }
+    return { droppedDb: db, droppedRole: canDropRole ? role : null };
   }
 
   async #cfRequest(apiToken, method, endpoint, body) {
@@ -283,5 +310,51 @@ export class IntegrationsManager {
       dnsResults,
       server: updatedServer,
     };
+  }
+
+  async removeCloudflareDomains(server) {
+    const domains = (server.domains || []).map((d) => String(d).trim().toLowerCase()).filter(Boolean);
+    if (domains.length === 0) return { skipped: true, reason: 'No domains configured on server.' };
+    const cf = this.settings.cloudflare;
+    const sec = this.secrets.getServerSecrets(SECRET_BUCKET);
+    if (!cf.accountId || !cf.tunnelId || !sec.cfApiToken) {
+      throw new HttpError(400, 'Cloudflare API credentials are not configured in Settings.');
+    }
+
+    const domainSet = new Set(domains);
+    const current = await this.#cfRequest(
+      sec.cfApiToken,
+      'GET',
+      `/accounts/${cf.accountId}/cfd_tunnel/${cf.tunnelId}/configurations`,
+    );
+    const existingConfig = current?.config || {};
+    const existingIngress = Array.isArray(existingConfig.ingress) ? existingConfig.ingress : [];
+    const catchAll = existingIngress.find((r) => !r.hostname) || { service: 'http_status:404' };
+    const kept = existingIngress.filter((r) => r.hostname && !domainSet.has(r.hostname.toLowerCase()));
+    await this.#cfRequest(
+      sec.cfApiToken,
+      'PUT',
+      `/accounts/${cf.accountId}/cfd_tunnel/${cf.tunnelId}/configurations`,
+      { config: { ...existingConfig, ingress: [...kept, catchAll] } },
+    );
+
+    const deletedDns = [];
+    if (cf.zoneId) {
+      const cnameTarget = `${cf.tunnelId}.cfargotunnel.com`;
+      for (const hostname of domains) {
+        const records = await this.#cfRequest(
+          sec.cfApiToken,
+          'GET',
+          `/zones/${cf.zoneId}/dns_records?type=CNAME&name=${encodeURIComponent(hostname)}`,
+        );
+        for (const rec of Array.isArray(records) ? records : []) {
+          if (String(rec.content || '').toLowerCase() === cnameTarget.toLowerCase()) {
+            await this.#cfRequest(sec.cfApiToken, 'DELETE', `/zones/${cf.zoneId}/dns_records/${rec.id}`);
+            deletedDns.push(hostname);
+          }
+        }
+      }
+    }
+    return { removedDomains: domains, deletedDns };
   }
 }
