@@ -220,6 +220,15 @@ export async function extractArchive(config, logs, server, archiveBuffer, filena
       }
     }
     log('build', `Extracted ${filename} into workspace.`);
+    const countFiles = (dir) => {
+      let n = 0;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) n += countFiles(path.join(dir, entry.name));
+        else n++;
+      }
+      return n;
+    };
+    return { fileCount: countFiles(repoDir) };
   } finally {
     fs.rmSync(tmpArchive, { force: true });
   }

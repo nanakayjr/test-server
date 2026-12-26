@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.10
+
+- **Live Upload Progress & Completion Status:** Added a real-time progress bar (`XMLHttpRequest` upload progress), `Extracting on server...` state, and a persistent green `✓ Complete: <file> extracted (X MB, N files) at HH:MM:SS` (or red error) banner directly inside the **Upload Archive** card.
+
 ## 0.2.9
 
 - **Auto-Unwrap Nested Archives:** Uploaded `.zip`/`.tar.gz` archives containing a single top-level folder (ignoring `__MACOSX`) are now automatically unwrapped into the workspace root so `Working Dir: .` works out of the box.

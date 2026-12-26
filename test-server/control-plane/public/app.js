@@ -214,8 +214,10 @@ function renderDetail(id) {
       <h3>Upload Archive (.zip / .tar.gz)</h3>
       <div class="actions">
         <input type="file" id="archive-file" accept=".zip,.tar.gz,.tgz" />
-        <button class="btn" id="btn-upload-archive" type="button">Upload &amp; Extract</button>
+        <button class="btn primary" id="btn-upload-archive" type="button">Upload &amp; Extract</button>
       </div>
+      <progress id="upload-progress" class="upload-bar hidden" max="100" value="0"></progress>
+      <div id="upload-status" class="meta" style="margin-top:8px"></div>
     </div>
 
     <div id="form-edit-server" class="detail-section">
@@ -306,23 +308,52 @@ function renderDetail(id) {
     const file = $('#archive-file').files[0];
     if (!file) return toast('Select a .zip or .tar.gz file first.', true);
     const btn = $('#btn-upload-archive');
+    const bar = $('#upload-progress');
+    const statusEl = $('#upload-status');
+    const mb = (n) => (n / (1024 * 1024)).toFixed(2);
     btn.disabled = true;
-    btn.textContent = `Uploading (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`;
+    bar.classList.remove('hidden');
+    bar.value = 0;
+    statusEl.className = 'meta';
+    statusEl.textContent = `Uploading ${file.name} (0%)...`;
     try {
-      const buf = await file.arrayBuffer();
-      await api(`/servers/${encodeURIComponent(id)}/upload?filename=${encodeURIComponent(file.name)}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/octet-stream' },
-        body: buf,
+      const result = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `./api/servers/${encodeURIComponent(id)}/upload?filename=${encodeURIComponent(file.name)}`);
+        xhr.setRequestHeader('content-type', 'application/octet-stream');
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            const pct = Math.round((ev.loaded / ev.total) * 100);
+            bar.value = pct;
+            statusEl.textContent = pct < 100
+              ? `Uploading ${file.name} — ${pct}% (${mb(ev.loaded)} / ${mb(ev.total)} MB)...`
+              : `Extracting ${file.name} on server...`;
+          }
+        };
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else {
+            const hint = xhr.status === 413 ? ' (File too large for HA Ingress — exclude node_modules or use /share/test-server/<id>)' : '';
+            reject(new Error(`${data.error || `HTTP ${xhr.status}`}${hint}`));
+          }
+        };
+        xhr.onerror = () => reject(new Error('Network error during upload.'));
+        xhr.send(file);
       });
-      toast(`Uploaded and extracted ${file.name}`);
+      bar.value = 100;
+      const doneMsg = `✓ Complete: ${file.name} extracted (${mb(result.bytes || file.size)} MB, ${result.fileCount ?? '?'} files) at ${new Date().toLocaleTimeString()}`;
+      statusEl.className = 'status-ok';
+      statusEl.textContent = doneMsg;
+      toast(doneMsg);
       await refresh();
     } catch (err) {
-      const hint = err.message.includes('413') ? ' (File too large for HA Ingress — use /share/test-server/<id> or exclude node_modules)' : '';
-      toast(`${err.message}${hint}`, true);
+      statusEl.className = 'status-err';
+      statusEl.textContent = `✗ Upload failed: ${err.message}`;
+      toast(err.message, true);
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Upload & Extract';
     }
   };
   $('#btn-save-server').onclick = async () => {
