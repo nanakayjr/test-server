@@ -305,6 +305,9 @@ function renderDetail(id) {
   $('#btn-upload-archive').onclick = async () => {
     const file = $('#archive-file').files[0];
     if (!file) return toast('Select a .zip or .tar.gz file first.', true);
+    const btn = $('#btn-upload-archive');
+    btn.disabled = true;
+    btn.textContent = `Uploading (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`;
     try {
       const buf = await file.arrayBuffer();
       await api(`/servers/${encodeURIComponent(id)}/upload?filename=${encodeURIComponent(file.name)}`, {
@@ -313,8 +316,13 @@ function renderDetail(id) {
         body: buf,
       });
       toast(`Uploaded and extracted ${file.name}`);
+      await refresh();
     } catch (err) {
-      toast(err.message, true);
+      const hint = err.message.includes('413') ? ' (File too large for HA Ingress — use /share/test-server/<id> or exclude node_modules)' : '';
+      toast(`${err.message}${hint}`, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Upload & Extract';
     }
   };
   $('#btn-save-server').onclick = async () => {

@@ -311,6 +311,29 @@ test('security hardening: partial PUT preserves secrets, SSRF/git/URL/tar-slip b
     });
     assert.equal(uploadRes.status, 400);
     assert.equal(fs.existsSync(path.join(dataDir, 'apps', 'sec-app', 'escape.txt')), false);
+
+    // 6. Valid tar archive upload extracts cleanly into repo/
+    const goodTar = Buffer.alloc(1536, 0);
+    goodTar.write('index.html', 0, 'utf8');
+    goodTar.write('0000644\0', 100, 'utf8');
+    goodTar.write('0000000\0', 108, 'utf8');
+    goodTar.write('0000000\0', 116, 'utf8');
+    goodTar.write('00000000013\0', 124, 'utf8');
+    goodTar.write('00000000000\0', 136, 'utf8');
+    goodTar.write('        ', 148, 'utf8');
+    goodTar.write('0', 156, 'utf8');
+    let goodSum = 0;
+    for (let i = 0; i < 512; i++) goodSum += goodTar[i];
+    goodTar.write(goodSum.toString(8).padStart(6, '0') + '\0 ', 148, 'utf8');
+    goodTar.write('<h1>Ok</h1>', 512, 'utf8');
+
+    const goodUpload = await fetch(`${baseUrl}/api/servers/sec-app/upload?filename=good.tar.gz`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: goodTar,
+    });
+    assert.equal(goodUpload.status, 200);
+    assert.equal(fs.readFileSync(path.join(dataDir, 'apps', 'sec-app', 'repo', 'index.html'), 'utf8'), '<h1>Ok</h1>');
   } finally {
     await app.supervisor.stopAll();
     app.server.closeAllConnections?.();

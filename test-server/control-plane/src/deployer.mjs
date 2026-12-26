@@ -86,36 +86,43 @@ function assertSafeArchivePath(entryPath) {
 }
 
 function validateArchiveEntries(archivePath, isZip) {
-  if (isZip && process.platform !== 'win32') {
-    const listing = execFileSync('unzip', ['-Z', '-l', archivePath], { encoding: 'utf8' });
-    for (const line of listing.split('\n')) {
-      const m = line.match(/^([l\-drwxstST]{10})\s+.*\s+(\S+)$/);
-      if (m) {
-        if (m[1].startsWith('l')) {
-          throw new HttpError(400, `Archive contains disallowed symlink: "${m[2]}".`);
+  const execOpts = { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 };
+  try {
+    if (isZip && process.platform !== 'win32') {
+      const listing = execFileSync('unzip', ['-Z', '-l', archivePath], execOpts);
+      for (const line of listing.split('\n')) {
+        const m = line.match(/^([l\-drwxstST]{10})\s+.*\s+(\S+)$/);
+        if (m) {
+          if (m[1].startsWith('l')) {
+            throw new HttpError(400, `Archive contains disallowed symlink: "${m[2]}".`);
+          }
+          assertSafeArchivePath(m[2]);
         }
-        assertSafeArchivePath(m[2]);
+      }
+      const names = execFileSync('unzip', ['-Z1', archivePath], execOpts);
+      for (const name of names.split(/\r?\n/)) {
+        if (name.trim()) assertSafeArchivePath(name.trim());
+      }
+      return;
+    }
+
+    const listing = execFileSync('tar', ['-tvf', archivePath], execOpts);
+    for (const line of listing.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const typeChar = trimmed[0];
+      if (typeChar === 'l' || typeChar === 'h' || typeChar === 'b' || typeChar === 'c' || typeChar === 'p') {
+        throw new HttpError(400, 'Archive contains disallowed symlink or special file entry.');
       }
     }
-    const names = execFileSync('unzip', ['-Z1', archivePath], { encoding: 'utf8' });
+    const names = execFileSync('tar', ['-tf', archivePath], execOpts);
     for (const name of names.split(/\r?\n/)) {
       if (name.trim()) assertSafeArchivePath(name.trim());
     }
-    return;
-  }
-
-  const listing = execFileSync('tar', ['-tvf', archivePath], { encoding: 'utf8' });
-  for (const line of listing.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const typeChar = trimmed[0];
-    if (typeChar === 'l' || typeChar === 'h' || typeChar === 'b' || typeChar === 'c' || typeChar === 'p') {
-      throw new HttpError(400, 'Archive contains disallowed symlink or special file entry.');
-    }
-  }
-  const names = execFileSync('tar', ['-tf', archivePath], { encoding: 'utf8' });
-  for (const name of names.split(/\r?\n/)) {
-    if (name.trim()) assertSafeArchivePath(name.trim());
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    const msg = (err.stderr || err.message || 'Invalid archive').toString().trim();
+    throw new HttpError(400, `Archive inspection failed: ${msg}`);
   }
 }
 
@@ -179,6 +186,9 @@ export async function extractArchive(config, logs, server, archiveBuffer, filena
   const isZip = lower.endsWith('.zip');
   if (!isTarGz && !isZip) {
     throw new HttpError(400, 'Only .zip, .tar.gz, and .tgz archives are supported.');
+  }
+  if (!archiveBuffer || archiveBuffer.length === 0) {
+    throw new HttpError(400, 'Uploaded archive is empty.');
   }
 
   const tmpArchive = path.join(root, isZip ? 'upload.zip' : 'upload.tar.gz');

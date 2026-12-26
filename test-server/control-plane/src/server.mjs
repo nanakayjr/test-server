@@ -179,6 +179,7 @@ export function createControlPlaneServer({ config, store, logs, supervisor, inte
           const server = store.getRaw(id);
           const filename = url.searchParams.get('filename') || 'upload.tar.gz';
           const buf = await readBody(req, MAX_UPLOAD_BYTES);
+          await supervisor.stop(id);
           await extractArchive(config, logs, server, buf, filename);
           sendJson(res, 200, { ok: true, bytes: buf.length });
           return;

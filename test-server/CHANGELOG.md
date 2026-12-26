@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8
+
+- **Archive Upload Fixes:** Increased archive inspection buffer from 1 MB to 20 MB (preventing `ENOBUFS` failures on large zips/tarballs), stopped the server before replacing `repo/`, returned clean `400` errors on corrupt/empty archives, and added live uploading button feedback + `413` size hint in the UI.
+
 ## 0.2.7
 
 - Changed PostgreSQL and Cloudflare integration errors from HTTP `502` to `422` so Cloudflare's edge proxy no longer replaces JSON error details with a generic `502 Bad Gateway` HTML page.
