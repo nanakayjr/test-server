@@ -2,7 +2,7 @@ name: "Test Server"
 slug: "test_server"
 description: "Host multiple Node.js, Python, Go, or static test servers simultaneously on HAOS."
 url: "https://github.com/nanakayjr/test-server"
-version: "0.2.8"
+version: "0.2.9"
 arch:
   - aarch64
   - amd64

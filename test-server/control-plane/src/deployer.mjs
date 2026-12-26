@@ -206,6 +206,19 @@ export async function extractArchive(config, logs, server, archiveBuffer, filena
     } else {
       await runExec('tar', ['-xf', tmpArchive, '-C', repoDir], { cwd: root, env: process.env, log, ids });
     }
+
+    const entries = fs.readdirSync(repoDir).filter((n) => n !== '__MACOSX');
+    if (entries.length === 1) {
+      const onlyPath = path.join(repoDir, entries[0]);
+      if (fs.lstatSync(onlyPath).isDirectory()) {
+        const tmpUnwrap = path.join(root, `.unwrap-${crypto.randomBytes(4).toString('hex')}`);
+        fs.renameSync(onlyPath, tmpUnwrap);
+        fs.rmSync(repoDir, { recursive: true, force: true });
+        fs.renameSync(tmpUnwrap, repoDir);
+        chownIfRoot(ids, repoDir);
+        log('build', `Unwrapped top-level folder "${entries[0]}/" into workspace root.`);
+      }
+    }
     log('build', `Extracted ${filename} into workspace.`);
   } finally {
     fs.rmSync(tmpArchive, { force: true });

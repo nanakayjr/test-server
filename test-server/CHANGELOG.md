@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.9
+
+- **Auto-Unwrap Nested Archives:** Uploaded `.zip`/`.tar.gz` archives containing a single top-level folder (ignoring `__MACOSX`) are now automatically unwrapped into the workspace root so `Working Dir: .` works out of the box.
+
 ## 0.2.8
 
 - **Archive Upload Fixes:** Increased archive inspection buffer from 1 MB to 20 MB (preventing `ENOBUFS` failures on large zips/tarballs), stopped the server before replacing `repo/`, returned clean `400` errors on corrupt/empty archives, and added live uploading button feedback + `413` size hint in the UI.

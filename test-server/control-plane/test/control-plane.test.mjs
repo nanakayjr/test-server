@@ -334,6 +334,29 @@ test('security hardening: partial PUT preserves secrets, SSRF/git/URL/tar-slip b
     });
     assert.equal(goodUpload.status, 200);
     assert.equal(fs.readFileSync(path.join(dataDir, 'apps', 'sec-app', 'repo', 'index.html'), 'utf8'), '<h1>Ok</h1>');
+
+    // 7. Nested top-level folder inside archive is automatically unwrapped into repo/
+    const nestedTar = Buffer.alloc(1536, 0);
+    nestedTar.write('my-app/requirements.txt', 0, 'utf8');
+    nestedTar.write('0000644\0', 100, 'utf8');
+    nestedTar.write('0000000\0', 108, 'utf8');
+    nestedTar.write('0000000\0', 116, 'utf8');
+    nestedTar.write('00000000007\0', 124, 'utf8');
+    nestedTar.write('00000000000\0', 136, 'utf8');
+    nestedTar.write('        ', 148, 'utf8');
+    nestedTar.write('0', 156, 'utf8');
+    let nestedSum = 0;
+    for (let i = 0; i < 512; i++) nestedSum += nestedTar[i];
+    nestedTar.write(nestedSum.toString(8).padStart(6, '0') + '\0 ', 148, 'utf8');
+    nestedTar.write('fastapi', 512, 'utf8');
+
+    const nestedUpload = await fetch(`${baseUrl}/api/servers/sec-app/upload?filename=nested.tar.gz`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: nestedTar,
+    });
+    assert.equal(nestedUpload.status, 200);
+    assert.equal(fs.readFileSync(path.join(dataDir, 'apps', 'sec-app', 'repo', 'requirements.txt'), 'utf8'), 'fastapi');
   } finally {
     await app.supervisor.stopAll();
     app.server.closeAllConnections?.();
